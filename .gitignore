@@ -1,0 +1,29 @@
+# ROS 2 colcon build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.pyc
+.pytest_cache/
+
+# Model weights
+*.onnx
+*.pt
+*.bin
+*.param
+
+# ROS 2 bags
+*.db3
+*.mcap
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
