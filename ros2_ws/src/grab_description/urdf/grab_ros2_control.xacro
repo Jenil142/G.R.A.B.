@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
-  <xacro:macro name="grab_ros2_control" params="prefix:='' use_sim:='false'">
+  <xacro:macro name="grab_ros2_control" params="prefix:='' use_sim:='false' controllers_file:=''">
     <ros2_control name="GrabSystem" type="system">
       <hardware>
         <xacro:if value="${use_sim in [True, 'true', 'True', '1', 1]}">
@@ -41,5 +41,17 @@
         <state_interface name="velocity"/>
       </joint>
     </ros2_control>
+
+    <xacro:if value="${(use_sim in [True, 'true', 'True', '1', 1]) and (controllers_file != '')}">
+      <gazebo>
+        <plugin filename="libgz_ros2_control-system.so" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+          <parameters>${controllers_file}</parameters>
+          <ros>
+            <remapping>/diff_drive_controller/odom:=/odom</remapping>
+            <remapping>/diff_drive_controller/cmd_vel:=/cmd_vel</remapping>
+          </ros>
+        </plugin>
+      </gazebo>
+    </xacro:if>
   </xacro:macro>
 </robot>

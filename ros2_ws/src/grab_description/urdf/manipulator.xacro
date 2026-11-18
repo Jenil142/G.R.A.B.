@@ -141,6 +141,7 @@
         <visualize>true</visualize>
         <gz_frame_id>${prefix}camera_optical_frame</gz_frame_id>
         <camera>
+          <camera_info_topic>camera/camera_info</camera_info_topic>
           <horizontal_fov>1.0856</horizontal_fov>
           <image>
             <width>640</width>

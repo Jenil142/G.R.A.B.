@@ -1,0 +1,248 @@
+# Copyright 2026 Jenil Bhanderi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+# THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+
+"""Launch GRAB-ROBOT inside Gazebo Sim warehouse with ros2_control and ROS-Gz bridge."""
+
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    OpaqueFunction,
+    RegisterEventHandler,
+)
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.substitutions import (
+    Command,
+    FindExecutable,
+    LaunchConfiguration,
+    PathJoinSubstitution,
+)
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+from launch_ros.substitutions import FindPackageShare
+
+
+def _launch_gazebo(context, world_file, models_dir, desc_parent_share):
+    """Build Gazebo Sim ExecuteProcess with resource paths and optional headless flag."""
+    headless_val = LaunchConfiguration('headless').perform(context).lower() == 'true'
+
+    resource_entries = [desc_parent_share, models_dir]
+    existing_resource = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
+    if existing_resource:
+        resource_entries.append(existing_resource)
+
+    sdf_entries = [models_dir]
+    existing_sdf = os.environ.get('SDF_PATH', '')
+    if existing_sdf:
+        sdf_entries.append(existing_sdf)
+
+    cmd = ['gz', 'sim', '-r']
+    if headless_val:
+        cmd.append('-s')
+    cmd.append(world_file)
+
+    return [
+        ExecuteProcess(
+            cmd=cmd,
+            output='screen',
+            additional_env={
+                'GZ_SIM_RESOURCE_PATH': os.pathsep.join(resource_entries),
+                'SDF_PATH': os.pathsep.join(sdf_entries),
+            },
+        )
+    ]
+
+
+def generate_launch_description():
+    """Generate launch description for Gazebo Sim, robot spawn, controllers, bridge, and RViz."""
+    desc_share = get_package_share_directory('grab_description')
+    sim_share = get_package_share_directory('grab_simulation')
+
+    desc_parent_share = os.path.dirname(desc_share)
+    models_dir = os.path.join(sim_share, 'models')
+    world_file = os.path.join(sim_share, 'worlds', 'warehouse.sdf')
+
+    xacro_file = PathJoinSubstitution(
+        [FindPackageShare('grab_description'), 'urdf', 'grab.urdf.xacro']
+    )
+    controllers_file = PathJoinSubstitution(
+        [FindPackageShare('grab_simulation'), 'config', 'controllers.yaml']
+    )
+    bridge_config = PathJoinSubstitution(
+        [FindPackageShare('grab_simulation'), 'config', 'gz_bridge.yaml']
+    )
+    rviz_config = PathJoinSubstitution(
+        [FindPackageShare('grab_simulation'), 'rviz', 'sim.rviz']
+    )
+
+    rviz = LaunchConfiguration('rviz')
+    enable_imu = LaunchConfiguration('enable_imu')
+    x = LaunchConfiguration('x')
+    y = LaunchConfiguration('y')
+    z = LaunchConfiguration('z')
+    yaw = LaunchConfiguration('yaw')
+
+    robot_description = ParameterValue(
+        Command([
+            FindExecutable(name='xacro'),
+            ' ',
+            xacro_file,
+            ' use_sim:=true',
+            ' enable_imu:=',
+            enable_imu,
+            ' controllers_file:=',
+            controllers_file,
+        ]),
+        value_type=str,
+    )
+
+    robot_state_publisher = Node(
+        package='robot_state_publisher',
+        executable='robot_state_publisher',
+        output='screen',
+        parameters=[{
+            'robot_description': robot_description,
+            'use_sim_time': True,
+        }],
+    )
+
+    spawn_entity = Node(
+        package='ros_gz_sim',
+        executable='create',
+        arguments=[
+            '-name', 'grab_robot',
+            '-topic', 'robot_description',
+            '-x', x,
+            '-y', y,
+            '-z', z,
+            '-Y', yaw,
+        ],
+        output='screen',
+    )
+
+    bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        parameters=[{
+            'config_file': bridge_config,
+            'use_sim_time': True,
+        }],
+        output='screen',
+    )
+
+    joint_state_broadcaster_spawner = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'joint_state_broadcaster',
+            '--controller-manager', '/controller_manager',
+            '--param-file', controllers_file,
+            '--controller-manager-timeout', '30',
+            '--switch-timeout', '20',
+        ],
+        output='screen',
+    )
+
+    diff_drive_spawner = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'diff_drive_controller',
+            '--controller-manager', '/controller_manager',
+            '--param-file', controllers_file,
+            '--controller-ros-args', '-r ~/odom:=/odom -r ~/cmd_vel:=/cmd_vel',
+            '--controller-manager-timeout', '30',
+            '--switch-timeout', '20',
+        ],
+        output='screen',
+    )
+
+    manipulator_spawner = Node(
+        package='controller_manager',
+        executable='spawner',
+        arguments=[
+            'manipulator_controller',
+            '--controller-manager', '/controller_manager',
+            '--param-file', controllers_file,
+            '--controller-manager-timeout', '30',
+            '--switch-timeout', '20',
+        ],
+        output='screen',
+    )
+
+    spawn_controllers_after_entity = RegisterEventHandler(
+        OnProcessExit(
+            target_action=spawn_entity,
+            on_exit=[joint_state_broadcaster_spawner],
+        )
+    )
+
+    spawn_motion_controllers = RegisterEventHandler(
+        OnProcessExit(
+            target_action=joint_state_broadcaster_spawner,
+            on_exit=[diff_drive_spawner, manipulator_spawner],
+        )
+    )
+
+    rviz2 = Node(
+        package='rviz2',
+        executable='rviz2',
+        arguments=['-d', rviz_config],
+        parameters=[{'use_sim_time': True}],
+        additional_env={'QT_ENABLE_HIGHDPI_SCALING': '0'},
+        output='screen',
+        condition=IfCondition(rviz),
+    )
+
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            'headless',
+            default_value='false',
+            description='Run Gazebo Sim server-only without GUI (-s).',
+        ),
+        DeclareLaunchArgument(
+            'rviz',
+            default_value='true',
+            description='Launch RViz2 with sim.rviz.',
+        ),
+        DeclareLaunchArgument(
+            'enable_imu',
+            default_value='false',
+            description='Include optional IMU link and Gazebo IMU sensor.',
+        ),
+        DeclareLaunchArgument('x', default_value='0.0', description='Initial X position (m).'),
+        DeclareLaunchArgument('y', default_value='0.0', description='Initial Y position (m).'),
+        DeclareLaunchArgument('z', default_value='0.02', description='Initial Z position (m).'),
+        DeclareLaunchArgument('yaw', default_value='0.0', description='Initial yaw (rad).'),
+        OpaqueFunction(
+            function=_launch_gazebo,
+            args=[world_file, models_dir, desc_parent_share],
+        ),
+        robot_state_publisher,
+        bridge,
+        spawn_entity,
+        spawn_controllers_after_entity,
+        spawn_motion_controllers,
+        rviz2,
+    ])

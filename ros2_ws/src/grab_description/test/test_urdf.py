@@ -30,16 +30,23 @@ import pytest
 import yaml
 
 
-def _expand_xacro(use_sim: str = 'false', enable_imu: str = 'false') -> str:
+def _expand_xacro(
+    use_sim: str = 'false',
+    enable_imu: str = 'false',
+    controllers_file: str = '',
+) -> str:
     pkg_share = get_package_share_directory('grab_description')
     xacro_path = os.path.join(pkg_share, 'urdf', 'grab.urdf.xacro')
+    cmd = [
+        'xacro',
+        xacro_path,
+        f'use_sim:={use_sim}',
+        f'enable_imu:={enable_imu}',
+    ]
+    if controllers_file:
+        cmd.append(f'controllers_file:={controllers_file}')
     proc = subprocess.run(
-        [
-            'xacro',
-            xacro_path,
-            f'use_sim:={use_sim}',
-            f'enable_imu:={enable_imu}',
-        ],
+        cmd,
         check=True,
         capture_output=True,
         text=True,
@@ -143,3 +150,28 @@ def test_required_links_joints_and_geometry() -> None:
         f'lift_carriage min Z ({lift_min_z_footprint:.4f}) must clear '
         f'laser_frame top ({lidar_top_z:.4f})'
     )
+
+
+def test_gz_ros2_control_plugin_hook() -> None:
+    """Verify gz_ros2_control plugin emits only when use_sim=true and controllers_file set."""
+    urdf_with_plugin = _expand_xacro(
+        use_sim='true',
+        controllers_file='/tmp/controllers.yaml',
+    )
+    root_with = ET.fromstring(urdf_with_plugin)
+    plugins = root_with.findall('.//gazebo/plugin')
+    matching = [
+        p for p in plugins
+        if p.attrib.get('name') == 'gz_ros2_control::GazeboSimROS2ControlPlugin'
+    ]
+    assert len(matching) == 1
+    assert matching[0].attrib.get('filename') == 'libgz_ros2_control-system.so'
+    params_el = matching[0].find('parameters')
+    assert params_el is not None
+    assert params_el.text == '/tmp/controllers.yaml'
+
+    urdf_without_file = _expand_xacro(use_sim='true', controllers_file='')
+    assert 'GazeboSimROS2ControlPlugin' not in urdf_without_file
+
+    urdf_real_hw = _expand_xacro(use_sim='false', controllers_file='/tmp/controllers.yaml')
+    assert 'GazeboSimROS2ControlPlugin' not in urdf_real_hw
