@@ -1,0 +1,112 @@
+# CAD-measured dimensions (in meters and radians) for GRAB-ROBOT.
+# Sources: SolidWorks assembly STLs exported in REP-103 (+X forward, +Y left, +Z up).
+# Values marked ASSUMPTION are engineering estimates pending hardware/datasheet freeze.
+
+cad_measured:
+  base_link:
+    origin_xyz: [0.0, 0.0, 0.0500]
+    body_box_origin_xyz: [0.0001, -0.0002, 0.0703]
+    body_box_size: [0.3200, 0.2800, 0.1400]
+    lidar_mount_box_origin_xyz: [0.2101, -0.0003, 0.1050]
+    lidar_mount_box_size: [0.1000, 0.0700, 0.0750]
+    stepper_box_origin_xyz: [0.0963, 0.0, 0.1728]
+    stepper_box_size: [0.0430, 0.0430, 0.0650]
+
+  rear_rack:
+    origin_xyz: [-0.0999, 0.0, 0.1403]
+    collision_box_origin_xyz: [0.0, -0.0002, 0.2350]
+    collision_box_size: [0.1200, 0.2800, 0.4700]
+    bay_1_origin_xyz: [0.0, 0.0, 0.1755]
+    bay_2_origin_xyz: [0.0, 0.0, 0.3251]
+    top_plate_z_footprint: 0.6603
+
+  wheels:
+    left_origin_xyz: [0.0, 0.08055, 0.0]
+    right_origin_xyz: [0.0, -0.08055, 0.0]
+    separation: 0.1611
+    radius: 0.0500
+    tyre_width: 0.0265
+
+  casters:
+    radius: 0.0210
+    rear_left_xyz: [-0.1182, 0.0899, -0.0290]
+    rear_right_xyz: [-0.1182, -0.0869, -0.0290]
+    front_left_xyz: [0.1145, 0.0899, -0.0290]
+    front_right_xyz: [0.1145, -0.0869, -0.0290]
+
+  lidar:
+    origin_xyz: [0.2229, 0.0, 0.1841]
+    scan_plane_z_footprint: 0.2341
+    top_z_footprint: 0.2438
+    collision_box_origin_xyz: [-0.0128, 0.0, -0.0082]
+    collision_box_size: [0.0975, 0.0718, 0.0360]
+
+  mast_rotator:
+    origin_xyz: [0.0951, 0.0, 0.1403]
+    collision_box_origin_xyz: [0.0005, 0.0003, 0.2208]
+    collision_box_size: [0.1110, 0.1110, 0.4885]
+    cap_bottom_z_footprint: 0.6503
+
+  lift_carriage:
+    origin_xyz: [0.0, 0.0, 0.1600]
+    collision_box_origin_xyz: [0.0349, 0.0020, -0.0328]
+    collision_box_size: [0.1796, 0.1244, 0.1195]
+    mesh_min_z: -0.0925
+    mesh_max_z: 0.0270
+    cad_nominal_stroke: 0.2450
+
+  camera:
+    origin_xyz: [0.0454, 0.0011, 0.0011]
+    optical_rpy: [-1.57079632679, 0.0, -1.57079632679]
+    collision_box_size: [0.0065, 0.0240, 0.0250]
+
+  suction_head:
+    origin_xyz: [0.0, 0.0, 0.0]
+    collision_box_origin_xyz: [0.0057, 0.0019, 0.0219]
+    collision_box_size: [0.1162, 0.1370, 0.0250]
+    tcp_origin_xyz: [0.0637, 0.0019, 0.0219]
+
+assumed_limits:
+  # Joint stroke/rotation limits derived from CAD clearance envelopes;
+  # velocity, effort, damping, and friction are ASSUMPTIONS pending actuator bench characterization.
+  imu:
+    # ASSUMPTION: mounted centrally inside BODY-1 electronics bay (Z_footprint = 0.1200 m).
+    origin_xyz: [0.0, 0.0, 0.0700]
+
+  mast_rotation_joint:
+    lower: -3.1416
+    upper: 3.1416
+    velocity: 1.5
+    effort: 10.0
+    damping: 0.2
+    friction: 0.05
+
+  lift_joint:
+    # At 0.0: ASM_SUT bottom Z_footprint = 0.2578 m (clears 0.2438 m LiDAR top).
+    # At 0.2700: carriage top Z_footprint = 0.6473 m (clears 0.6503 m CAP-2).
+    lower: 0.0
+    upper: 0.2700
+    velocity: 0.15
+    effort: 40.0
+    damping: 1.0
+    friction: 0.2
+
+  suction_slide_joint:
+    # ASSUMPTION: 115 mm forward reach stroke matching suction cup assembly length.
+    lower: 0.0
+    upper: 0.1150
+    velocity: 0.20
+    effort: 15.0
+    damping: 0.5
+    friction: 0.1
+
+  wheels:
+    # ASSUMPTION: low-level motor velocity/effort bounds and caster friction coefficients.
+    velocity: 12.0
+    effort: 5.0
+    mu1: 1.0
+    mu2: 1.0
+
+  casters:
+    mu1: 0.01
+    mu2: 0.01
