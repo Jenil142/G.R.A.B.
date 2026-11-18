@@ -95,6 +95,9 @@ def generate_launch_description():
         package='rviz2',
         executable='rviz2',
         arguments=['-d', rviz_config],
+        # Prevent Qt6 from passing fractional XWayland scaling into Ogre GLX,
+        # which causes continuous viewport flicker on Intel Mesa.
+        additional_env={'QT_ENABLE_HIGHDPI_SCALING': '0'},
         output='screen',
         condition=IfCondition(rviz),
     )
