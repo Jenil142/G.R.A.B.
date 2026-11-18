@@ -300,7 +300,7 @@
 
     <model name="aisle_obstacle">
       <static>true</static>
-      <pose>1.6 0.0 0.15 0 0 0</pose>
+      <pose>0.8 -1.2 0.15 0 0 0</pose>
       <link name="link">
         <collision name="collision">
           <geometry>

@@ -69,6 +69,7 @@ def _launch_gazebo(context, world_file, models_dir, desc_parent_share):
             additional_env={
                 'GZ_SIM_RESOURCE_PATH': os.pathsep.join(resource_entries),
                 'SDF_PATH': os.pathsep.join(sdf_entries),
+                'QT_ENABLE_HIGHDPI_SCALING': '0',
             },
         )
     ]

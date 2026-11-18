@@ -103,9 +103,9 @@ Visualization Manager:
       Name: LaserScan
       Position Transformer: XYZ
       Selectable: true
-      Size (Pixels): 4
-      Size (m): 0.03
-      Style: Flat Squares
+      Size (Pixels): 5
+      Size (m): 0.05
+      Style: Boxes
       Topic:
         Depth: 5
         Durability Policy: Volatile

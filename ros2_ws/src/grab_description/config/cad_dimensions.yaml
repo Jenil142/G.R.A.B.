@@ -29,10 +29,10 @@ cad_measured:
 
   casters:
     radius: 0.0210
-    rear_left_xyz: [-0.1182, 0.0899, -0.0290]
-    rear_right_xyz: [-0.1182, -0.0869, -0.0290]
-    front_left_xyz: [0.1145, 0.0899, -0.0290]
-    front_right_xyz: [0.1145, -0.0869, -0.0290]
+    rear_left_xyz: [-0.1182, 0.0899, -0.0285]
+    rear_right_xyz: [-0.1182, -0.0869, -0.0285]
+    front_left_xyz: [0.1145, 0.0899, -0.0285]
+    front_right_xyz: [0.1145, -0.0869, -0.0285]
 
   lidar:
     origin_xyz: [0.2229, 0.0, 0.1841]
