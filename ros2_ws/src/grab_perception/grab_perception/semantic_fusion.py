@@ -306,6 +306,155 @@ def project_ground_bbox_to_map(
     return FusedObstacleObservation(det.label, stamped, 'camera_ground_plane')
 
 
+def extract_post_centroids(
+    occ_grid: np.ndarray,
+    resolution: float,
+    origin_x: float,
+    origin_y: float,
+    max_post_extent_m: float = 0.40,
+) -> list[tuple[float, float]]:
+    """Extract (x, y) map centroids of isolated rack posts, rejecting walls."""
+    occ = (occ_grid >= 65).astype(np.uint8)
+    num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(occ, connectivity=8)
+    posts: list[tuple[float, float]] = []
+    for lbl in range(1, num_labels):
+        w_m = float(stats[lbl, cv2.CC_STAT_WIDTH]) * resolution
+        h_m = float(stats[lbl, cv2.CC_STAT_HEIGHT]) * resolution
+        if max(w_m, h_m) > max_post_extent_m:
+            continue
+        cx, cy = float(centroids[lbl, 0]), float(centroids[lbl, 1])
+        posts.append((origin_x + (cx + 0.5) * resolution, origin_y + (cy + 0.5) * resolution))
+    return posts
+
+
+def match_rack_detection_to_posts(
+    det: VisualDetection,
+    intrinsics: CameraIntrinsics,
+    t_cam_from_laser: np.ndarray,
+    t_map_from_laser: np.ndarray,
+    scan_xy: np.ndarray,
+    post_centroids: list[tuple[float, float]],
+    match_radius_m: float = 0.25,
+    max_range_m: float = 6.0,
+) -> list[tuple[float, float]]:
+    """Match LiDAR rays inside a camera rack bbox to isolated SLAM rack posts."""
+    if scan_xy.shape[0] == 0 or not post_centroids:
+        return []
+
+    scan_xyz = np.column_stack([scan_xy, np.zeros(scan_xy.shape[0], dtype=np.float64)])
+    pts_cam = _transform_points(t_cam_from_laser, scan_xyz)
+    in_front = (pts_cam[:, 2] > 0.35) & (pts_cam[:, 2] < max_range_m)
+    if not np.any(in_front):
+        return []
+
+    idx_front = np.nonzero(in_front)[0]
+    u, v = intrinsics.project(pts_cam[idx_front])
+    pad_u = 8.0
+    in_box = (
+        (u >= det.u_min - pad_u)
+        & (u <= det.u_max + pad_u)
+        & (v >= det.v_min)
+        & (v <= det.v_max + 20.0)
+    )
+    if not np.any(in_box):
+        return []
+
+    hits_map = _transform_points(t_map_from_laser, scan_xyz[idx_front[in_box]])[:, :2]
+    posts_arr = np.asarray(post_centroids, dtype=np.float64)
+    matched: set[int] = set()
+    r2 = match_radius_m * match_radius_m
+    for hx, hy in hits_map:
+        d2 = (posts_arr[:, 0] - hx) ** 2 + (posts_arr[:, 1] - hy) ** 2
+        best = int(np.argmin(d2))
+        if float(d2[best]) <= r2:
+            matched.add(best)
+    return [post_centroids[i] for i in sorted(matched)]
+
+
+def reconstruct_rack_rectangles(
+    post_centroids: list[tuple[float, float]],
+    confirmed_post_keys: set[tuple[int, int]],
+    max_leg_gap_m: float = 1.25,
+    pad_m: float = 0.06,
+    resolution: float = 0.05,
+    key_bin_m: float = 0.15,
+) -> set[tuple[int, int]]:
+    """Group camera-confirmed rack posts into crisp rotated-rectangle keepout cells."""
+    n = len(post_centroids)
+    if n < 3 or not confirmed_post_keys:
+        return set()
+
+    pts = np.asarray(post_centroids, dtype=np.float64)
+    visited = [False] * n
+    cells: set[tuple[int, int]] = set()
+    gap2 = max_leg_gap_m * max_leg_gap_m
+
+    for i in range(n):
+        if visited[i]:
+            continue
+        comp_idx: list[int] = []
+        stack = [i]
+        visited[i] = True
+        while stack:
+            cur = stack.pop()
+            comp_idx.append(cur)
+            dx = pts[:, 0] - pts[cur, 0]
+            dy = pts[:, 1] - pts[cur, 1]
+            nbrs = np.nonzero((dx * dx + dy * dy) <= gap2)[0]
+            for nb in nbrs:
+                inb = int(nb)
+                if not visited[inb]:
+                    visited[inb] = True
+                    stack.append(inb)
+
+        if len(comp_idx) < 3:
+            continue
+
+        confirmed = False
+        for idx in comp_idx:
+            kx = int(round(pts[idx, 0] / key_bin_m))
+            ky = int(round(pts[idx, 1] / key_bin_m))
+            for ox in (-1, 0, 1):
+                for oy in (-1, 0, 1):
+                    if (kx + ox, ky + oy) in confirmed_post_keys:
+                        confirmed = True
+                        break
+                if confirmed:
+                    break
+            if confirmed:
+                break
+        if not confirmed:
+            continue
+
+        comp_pts = pts[comp_idx].astype(np.float32)
+        (cx, cy), (rw, rh), angle = cv2.minAreaRect(comp_pts)
+        if min(rw, rh) < 0.20 or max(rw, rh) > 4.5:
+            continue
+
+        expanded = ((cx, cy), (rw + 2.0 * pad_m, rh + 2.0 * pad_m), angle)
+        box = cv2.boxPoints(expanded)
+        gx_min = int(math.floor(float(np.min(box[:, 0])) / resolution))
+        gx_max = int(math.floor(float(np.max(box[:, 0])) / resolution))
+        gy_min = int(math.floor(float(np.min(box[:, 1])) / resolution))
+        gy_max = int(math.floor(float(np.max(box[:, 1])) / resolution))
+        w_cells = gx_max - gx_min + 1
+        h_cells = gy_max - gy_min + 1
+        if w_cells <= 0 or h_cells <= 0 or w_cells > 200 or h_cells > 200:
+            continue
+
+        poly_px = np.column_stack([
+            (box[:, 0] / resolution) - gx_min,
+            (box[:, 1] / resolution) - gy_min,
+        ]).astype(np.int32)
+        raster = np.zeros((h_cells, w_cells), dtype=np.uint8)
+        cv2.fillConvexPoly(raster, poly_px, 1)
+        ys, xs = np.nonzero(raster)
+        for lx, ly in zip(xs, ys):
+            cells.add((gx_min + int(lx), gy_min + int(ly)))
+
+    return cells
+
+
 class SemanticObstacleGrid:
     """Persistent map-frame accumulator for fused semantic obstacles and camera coverage."""
 
@@ -313,12 +462,37 @@ class SemanticObstacleGrid:
         """Initialize sparse grid accumulator."""
         self.resolution = resolution
         self.hits: dict[tuple[int, int], int] = {}
+        self.rack_post_hits: dict[tuple[int, int], int] = {}
+        self.reconstructed_rack_cells: set[tuple[int, int]] = set()
         self.coverage: set[tuple[int, int]] = set()
         self.lidar_rack_obs = 0
         self.ground_obs = 0
 
     def _cell(self, x: float, y: float) -> tuple[int, int]:
         return (int(math.floor(x / self.resolution)), int(math.floor(y / self.resolution)))
+
+    def add_rack_post_evidence(
+        self, matched_posts: list[tuple[float, float]], key_bin_m: float = 0.15
+    ) -> None:
+        """Record camera-confirmed rack evidence on matched isolated SLAM posts."""
+        if not matched_posts:
+            return
+        unique_keys = {
+            (int(round(px / key_bin_m)), int(round(py / key_bin_m)))
+            for px, py in matched_posts
+        }
+        for key in unique_keys:
+            self.rack_post_hits[key] = self.rack_post_hits.get(key, 0) + 1
+        self.lidar_rack_obs += 1
+
+    def update_rack_geometry(
+        self, post_centroids: list[tuple[float, float]], min_hits: int = 2
+    ) -> None:
+        """Recompute exact rectangular rack footprints from SLAM posts + camera evidence."""
+        confirmed_keys = {k for k, v in self.rack_post_hits.items() if v >= min_hits}
+        self.reconstructed_rack_cells = reconstruct_rack_rectangles(
+            post_centroids, confirmed_keys, resolution=self.resolution
+        )
 
     def add_observation(self, obs: FusedObstacleObservation) -> None:
         """Accumulate hit counts for one observation (unique cells per frame)."""
@@ -348,13 +522,13 @@ class SemanticObstacleGrid:
                 self.coverage.add(self._cell(cam_x + float(r) * ca, cam_y + float(r) * sa))
 
     def confirmed_points(self, min_hits: int = 2) -> list[tuple[float, float]]:
-        """Return (x, y) world centers for all cells meeting min_hits."""
+        """Return (x, y) world centers for reconstructed racks and confirmed ground obstacles."""
         res = self.resolution
-        return [
-            ((gx + 0.5) * res, (gy + 0.5) * res)
-            for (gx, gy), count in self.hits.items()
-            if count >= min_hits
-        ]
+        all_cells = set(self.reconstructed_rack_cells)
+        for cell, count in self.hits.items():
+            if count >= min_hits:
+                all_cells.add(cell)
+        return [((gx + 0.5) * res, (gy + 0.5) * res) for gx, gy in all_cells]
 
     def export_keepout_mask(
         self,

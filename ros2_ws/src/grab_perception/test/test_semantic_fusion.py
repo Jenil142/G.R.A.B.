@@ -209,3 +209,37 @@ def test_debug_overlay_and_markers():
     markers = _make_keepout_markers([(1.0, 2.0), (1.1, 2.0)], 'map', Time())
     assert len(markers.markers) == 1
     assert len(markers.markers[0].points) == 2
+
+
+def test_post_extraction_and_rack_rectangle_reconstruction():
+    """Isolated rack legs reconstruct crisp rectangles while walls and aisles stay clear."""
+    from grab_perception.semantic_fusion import (
+        extract_post_centroids,
+        reconstruct_rack_rectangles,
+    )
+
+    grid = np.zeros((100, 120), dtype=np.int16)
+    res = 0.05
+    # Long north wall across entire width (must be rejected).
+    grid[95:97, 5:115] = 100
+    # Rack A: 4 legs spanning x=[1.0, 1.9], y=[1.0, 1.45] -> cols [20, 38], rows [20, 29].
+    for r in (20, 29):
+        for c in (20, 38):
+            grid[r:r + 2, c:c + 2] = 100
+    # Rack B across 2.0m aisle: x=[1.0, 1.9], y=[3.45, 3.90] -> rows [69, 78].
+    for r in (69, 78):
+        for c in (20, 38):
+            grid[r:r + 2, c:c + 2] = 100
+
+    posts = extract_post_centroids(grid, res, 0.0, 0.0)
+    assert len(posts) == 8, f'Expected 8 isolated rack posts (no wall), got {len(posts)}'
+
+    # Camera confirms only one front leg of Rack A at (1.0, 1.0).
+    confirmed_keys = {(int(round(1.0 / 0.15)), int(round(1.0 / 0.15)))}
+    cells = reconstruct_rack_rectangles(posts, confirmed_keys, resolution=res)
+    # Center of Rack A (1.45, 1.225) -> cell (29, 24) must be filled.
+    assert (29, 24) in cells
+    # Center of aisle (1.45, 2.45) -> cell (29, 49) must stay free.
+    assert (29, 49) not in cells
+    # Unconfirmed Rack B (1.45, 3.675) -> cell (29, 73) must not be filled yet.
+    assert (29, 73) not in cells

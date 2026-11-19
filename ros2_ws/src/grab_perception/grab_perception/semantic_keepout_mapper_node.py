@@ -28,15 +28,17 @@ import cv2
 from geometry_msgs.msg import Point
 from grab_perception.semantic_fusion import (
     CameraIntrinsics,
-    fuse_rack_with_lidar,
+    extract_post_centroids,
+    match_rack_detection_to_posts,
     project_ground_bbox_to_map,
     SemanticObstacleGrid,
     WarehouseColorDetector,
 )
+from nav_msgs.msg import OccupancyGrid
 import numpy as np
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image as RosImage, LaserScan, PointCloud2, PointField
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
@@ -224,12 +226,19 @@ class SemanticKeepoutMapperNode(Node):
         self.intrinsics: CameraIntrinsics | None = None
         self.latest_image: RosImage | None = None
         self.latest_scan: LaserScan | None = None
+        self.post_centroids: list[tuple[float, float]] = []
         self.frames_processed = 0
 
         sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
+        map_qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
         self.create_subscription(CameraInfo, '/camera/camera_info', self._on_info, 10)
         self.create_subscription(RosImage, '/camera/image_raw', self._on_image, sensor_qos)
         self.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos)
+        self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
 
         self.pc_pub = self.create_publisher(PointCloud2, '/semantic_obstacles', 10)
         self.debug_img_pub = self.create_publisher(RosImage, '/semantic_mapper/debug_image', 5)
@@ -259,6 +268,19 @@ class SemanticKeepoutMapperNode(Node):
 
     def _on_scan(self, msg: LaserScan) -> None:
         self.latest_scan = msg
+
+    def _on_map(self, msg: OccupancyGrid) -> None:
+        w, h = int(msg.info.width), int(msg.info.height)
+        if w <= 0 or h <= 0:
+            return
+        occ = np.asarray(msg.data, dtype=np.int16).reshape((h, w))
+        self.post_centroids = extract_post_centroids(
+            occ,
+            float(msg.info.resolution),
+            float(msg.info.origin.position.x),
+            float(msg.info.origin.position.y),
+        )
+        self.grid.update_rack_geometry(self.post_centroids, min_hits=self.min_hits)
 
     def _lookup_mat(self, target: str, source: str, stamp=None) -> np.ndarray | None:
         query_time = rclpy.time.Time.from_msg(stamp) if stamp is not None else rclpy.time.Time()
@@ -304,23 +326,45 @@ class SemanticKeepoutMapperNode(Node):
 
         scan_xy = _scan_to_xy(scan_msg)
         detections = self.detector.detect(bgr)
+        rack_updated = False
         for det in detections:
-            obs = None
             if det.label == 'rack':
-                obs = fuse_rack_with_lidar(
-                    det, self.intrinsics, t_cam_from_laser, t_map_from_laser, scan_xy
+                matched = match_rack_detection_to_posts(
+                    det,
+                    self.intrinsics,
+                    t_cam_from_laser,
+                    t_map_from_laser,
+                    scan_xy,
+                    self.post_centroids,
                 )
+                if matched:
+                    self.grid.add_rack_post_evidence(matched)
+                    rack_updated = True
             elif det.label == 'pallet':
                 obs = project_ground_bbox_to_map(
-                    det, self.intrinsics, t_base_from_cam, t_map_from_base, depth_m=0.65
+                    det,
+                    self.intrinsics,
+                    t_base_from_cam,
+                    t_map_from_base,
+                    depth_m=0.65,
+                    max_range_m=3.6,
                 )
+                if obs is not None:
+                    self.grid.add_observation(obs)
             elif det.label == 'cone':
                 obs = project_ground_bbox_to_map(
-                    det, self.intrinsics, t_base_from_cam, t_map_from_base, depth_m=0.25
+                    det,
+                    self.intrinsics,
+                    t_base_from_cam,
+                    t_map_from_base,
+                    depth_m=0.25,
+                    max_range_m=3.6,
                 )
+                if obs is not None:
+                    self.grid.add_observation(obs)
 
-            if obs is not None:
-                self.grid.add_observation(obs)
+        if rack_updated:
+            self.grid.update_rack_geometry(self.post_centroids, min_hits=self.min_hits)
 
         if self.debug_img_pub.get_subscription_count() > 0:
             vis = _draw_debug_overlay(
