@@ -1,0 +1,1061 @@
+seed: 42
+arena_size:
+  length_x_m: 13.0
+  width_y_m: 10.0
+  x_min: -6.5
+  x_max: 6.5
+  y_min: -5.0
+  y_max: 5.0
+zones:
+  home_charging:
+    center:
+    - -4.8
+    - 0.0
+    size:
+    - 1.6
+    - 1.6
+  dispatch_dropoff:
+    center:
+    - 4.8
+    - 0.0
+    size:
+    - 1.8
+    - 2.4
+aisles:
+- name: south_aisle
+  orientation: east_west
+  clear_width_m: 1.95
+  y_min: -3.925
+  y_max: -1.975
+  centerline_y: -2.925
+- name: center_aisle
+  orientation: east_west
+  clear_width_m: 1.95
+  y_min: -0.975
+  y_max: 0.975
+  centerline_y: 0.0
+- name: north_aisle
+  orientation: east_west
+  clear_width_m: 1.95
+  y_min: 1.975
+  y_max: 3.925
+  centerline_y: 2.925
+- name: west_cross_aisle
+  orientation: north_south
+  clear_width_m: 3.8
+  x_min: -6.5
+  x_max: -2.7
+  centerline_x: -4.6
+- name: center_cross_aisle
+  orientation: north_south
+  clear_width_m: 1.8
+  x_min: -0.9
+  x_max: 0.9
+  centerline_x: 0.0
+- name: east_cross_aisle
+  orientation: north_south
+  clear_width_m: 3.8
+  x_min: 2.7
+  x_max: 6.5
+  centerline_x: 4.6
+racks:
+- name: rack_s_wall_w
+  wing: west
+  aisle: south_aisle
+  facing: +Y
+  center_pose:
+  - -1.8
+  - -4.15
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_s_wall_e
+  wing: east
+  aisle: south_aisle
+  facing: +Y
+  center_pose:
+  - 1.8
+  - -4.15
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_s_mid_w
+  wing: west
+  aisle: south_aisle
+  facing: -Y
+  center_pose:
+  - -1.8
+  - -1.75
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_s_mid_e
+  wing: east
+  aisle: south_aisle
+  facing: -Y
+  center_pose:
+  - 1.8
+  - -1.75
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_c_south_w
+  wing: west
+  aisle: center_aisle
+  facing: +Y
+  center_pose:
+  - -1.8
+  - -1.2
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_c_south_e
+  wing: east
+  aisle: center_aisle
+  facing: +Y
+  center_pose:
+  - 1.8
+  - -1.2
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_c_north_w
+  wing: west
+  aisle: center_aisle
+  facing: -Y
+  center_pose:
+  - -1.8
+  - 1.2
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_c_north_e
+  wing: east
+  aisle: center_aisle
+  facing: -Y
+  center_pose:
+  - 1.8
+  - 1.2
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_n_mid_w
+  wing: west
+  aisle: north_aisle
+  facing: +Y
+  center_pose:
+  - -1.8
+  - 1.75
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_n_mid_e
+  wing: east
+  aisle: north_aisle
+  facing: +Y
+  center_pose:
+  - 1.8
+  - 1.75
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_n_wall_w
+  wing: west
+  aisle: north_aisle
+  facing: -Y
+  center_pose:
+  - -1.8
+  - 4.15
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+- name: rack_n_wall_e
+  wing: east
+  aisle: north_aisle
+  facing: -Y
+  center_pose:
+  - 1.8
+  - 4.15
+  - 0.0
+  - 0.0
+  dimensions:
+  - 1.8
+  - 0.45
+  - 0.85
+  shelf_top_z:
+    L1: 0.35
+    L2: 0.5
+    top: 0.81
+boxes:
+- box_id: qr_box_001
+  qr_payload: GRAB-BOX-001|rack_s_wall_w|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_001.png
+  rack_name: rack_s_wall_w
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - -2.4494
+  - -4.02
+  - 0.41
+  - 1.5944
+  dock_pose:
+  - -2.4494
+  - -3.375
+  - -1.5708
+- box_id: qr_box_002
+  qr_payload: GRAB-BOX-002|rack_s_wall_w|L1|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_002.png
+  rack_name: rack_s_wall_w
+  shelf_level: L1
+  slot_index: 3
+  world_pose:
+  - -1.5625
+  - -4.02
+  - 0.41
+  - 1.5295
+  dock_pose:
+  - -1.5625
+  - -3.375
+  - -1.5708
+- box_id: qr_box_003
+  qr_payload: GRAB-BOX-003|rack_s_wall_w|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_003.png
+  rack_name: rack_s_wall_w
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - -1.2029
+  - -4.02
+  - 0.41
+  - 1.5427
+  dock_pose:
+  - -1.2029
+  - -3.375
+  - -1.5708
+- box_id: qr_box_004
+  qr_payload: GRAB-BOX-004|rack_s_wall_w|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_004.png
+  rack_name: rack_s_wall_w
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - -2.4631
+  - -4.02
+  - 0.56
+  - 1.5407
+  dock_pose:
+  - -2.4631
+  - -3.375
+  - -1.5708
+- box_id: qr_box_005
+  qr_payload: GRAB-BOX-005|rack_s_wall_w|L2|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_005.png
+  rack_name: rack_s_wall_w
+  shelf_level: L2
+  slot_index: 4
+  world_pose:
+  - -1.1669
+  - -4.02
+  - 0.56
+  - 1.5428
+  dock_pose:
+  - -1.1669
+  - -3.375
+  - -1.5708
+- box_id: qr_box_006
+  qr_payload: GRAB-BOX-006|rack_s_wall_e|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_006.png
+  rack_name: rack_s_wall_e
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 1.5745
+  - -4.02
+  - 0.41
+  - 1.5423
+  dock_pose:
+  - 1.5745
+  - -3.375
+  - -1.5708
+- box_id: qr_box_007
+  qr_payload: GRAB-BOX-007|rack_s_wall_e|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_007.png
+  rack_name: rack_s_wall_e
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - 2.4022
+  - -4.02
+  - 0.41
+  - 1.5588
+  dock_pose:
+  - 2.4022
+  - -3.375
+  - -1.5708
+- box_id: qr_box_008
+  qr_payload: GRAB-BOX-008|rack_s_wall_e|L2|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_008.png
+  rack_name: rack_s_wall_e
+  shelf_level: L2
+  slot_index: 4
+  world_pose:
+  - 2.4191
+  - -4.02
+  - 0.56
+  - 1.5472
+  dock_pose:
+  - 2.4191
+  - -3.375
+  - -1.5708
+- box_id: qr_box_009
+  qr_payload: GRAB-BOX-009|rack_s_mid_w|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_009.png
+  rack_name: rack_s_mid_w
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - -2.4445
+  - -1.88
+  - 0.41
+  - -1.5579
+  dock_pose:
+  - -2.4445
+  - -2.525
+  - 1.5708
+- box_id: qr_box_010
+  qr_payload: GRAB-BOX-010|rack_s_mid_w|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_010.png
+  rack_name: rack_s_mid_w
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - -2.0197
+  - -1.88
+  - 0.41
+  - -1.6016
+  dock_pose:
+  - -2.0197
+  - -2.525
+  - 1.5708
+- box_id: qr_box_011
+  qr_payload: GRAB-BOX-011|rack_s_mid_w|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_011.png
+  rack_name: rack_s_mid_w
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - -1.9987
+  - -1.88
+  - 0.56
+  - -1.5435
+  dock_pose:
+  - -1.9987
+  - -2.525
+  - 1.5708
+- box_id: qr_box_012
+  qr_payload: GRAB-BOX-012|rack_s_mid_w|L2|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_012.png
+  rack_name: rack_s_mid_w
+  shelf_level: L2
+  slot_index: 4
+  world_pose:
+  - -1.1451
+  - -1.88
+  - 0.56
+  - -1.5341
+  dock_pose:
+  - -1.1451
+  - -2.525
+  - 1.5708
+- box_id: qr_box_013
+  qr_payload: GRAB-BOX-013|rack_s_mid_e|L1|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_013.png
+  rack_name: rack_s_mid_e
+  shelf_level: L1
+  slot_index: 3
+  world_pose:
+  - 1.9897
+  - -1.88
+  - 0.41
+  - -1.5941
+  dock_pose:
+  - 1.9897
+  - -2.525
+  - 1.5708
+- box_id: qr_box_014
+  qr_payload: GRAB-BOX-014|rack_s_mid_e|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_014.png
+  rack_name: rack_s_mid_e
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - 2.4404
+  - -1.88
+  - 0.41
+  - -1.5599
+  dock_pose:
+  - 2.4404
+  - -2.525
+  - 1.5708
+- box_id: qr_box_015
+  qr_payload: GRAB-BOX-015|rack_s_mid_e|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_015.png
+  rack_name: rack_s_mid_e
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - 1.606
+  - -1.88
+  - 0.56
+  - -1.6045
+  dock_pose:
+  - 1.606
+  - -2.525
+  - 1.5708
+- box_id: qr_box_016
+  qr_payload: GRAB-BOX-016|rack_s_mid_e|L2|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_016.png
+  rack_name: rack_s_mid_e
+  shelf_level: L2
+  slot_index: 4
+  world_pose:
+  - 2.4643
+  - -1.88
+  - 0.56
+  - -1.5568
+  dock_pose:
+  - 2.4643
+  - -2.525
+  - 1.5708
+- box_id: qr_box_017
+  qr_payload: GRAB-BOX-017|rack_c_south_w|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_017.png
+  rack_name: rack_c_south_w
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - -2.4369
+  - -1.07
+  - 0.41
+  - 1.5274
+  dock_pose:
+  - -2.4369
+  - -0.425
+  - -1.5708
+- box_id: qr_box_018
+  qr_payload: GRAB-BOX-018|rack_c_south_w|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_018.png
+  rack_name: rack_c_south_w
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - -2.0053
+  - -1.07
+  - 0.41
+  - 1.5926
+  dock_pose:
+  - -2.0053
+  - -0.425
+  - -1.5708
+- box_id: qr_box_019
+  qr_payload: GRAB-BOX-019|rack_c_south_w|L1|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_019.png
+  rack_name: rack_c_south_w
+  shelf_level: L1
+  slot_index: 3
+  world_pose:
+  - -1.5901
+  - -1.07
+  - 0.41
+  - 1.6093
+  dock_pose:
+  - -1.5901
+  - -0.425
+  - -1.5708
+- box_id: qr_box_020
+  qr_payload: GRAB-BOX-020|rack_c_south_w|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_020.png
+  rack_name: rack_c_south_w
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - -1.195
+  - -1.07
+  - 0.41
+  - 1.5348
+  dock_pose:
+  - -1.195
+  - -0.425
+  - -1.5708
+- box_id: qr_box_021
+  qr_payload: GRAB-BOX-021|rack_c_south_w|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_021.png
+  rack_name: rack_c_south_w
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - -2.4273
+  - -1.07
+  - 0.56
+  - 1.5955
+  dock_pose:
+  - -2.4273
+  - -0.425
+  - -1.5708
+- box_id: qr_box_022
+  qr_payload: GRAB-BOX-022|rack_c_south_e|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_022.png
+  rack_name: rack_c_south_e
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 1.5614
+  - -1.07
+  - 0.41
+  - 1.5255
+  dock_pose:
+  - 1.5614
+  - -0.425
+  - -1.5708
+- box_id: qr_box_023
+  qr_payload: GRAB-BOX-023|rack_c_south_e|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_023.png
+  rack_name: rack_c_south_e
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - 2.4389
+  - -1.07
+  - 0.41
+  - 1.6
+  dock_pose:
+  - 2.4389
+  - -0.425
+  - -1.5708
+- box_id: qr_box_024
+  qr_payload: GRAB-BOX-024|rack_c_south_e|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_024.png
+  rack_name: rack_c_south_e
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - 1.1394
+  - -1.07
+  - 0.56
+  - 1.559
+  dock_pose:
+  - 1.1394
+  - -0.425
+  - -1.5708
+- box_id: qr_box_025
+  qr_payload: GRAB-BOX-025|rack_c_south_e|L2|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_025.png
+  rack_name: rack_c_south_e
+  shelf_level: L2
+  slot_index: 3
+  world_pose:
+  - 2.012
+  - -1.07
+  - 0.56
+  - 1.6179
+  dock_pose:
+  - 2.012
+  - -0.425
+  - -1.5708
+- box_id: qr_box_026
+  qr_payload: GRAB-BOX-026|rack_c_south_e|L2|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_026.png
+  rack_name: rack_c_south_e
+  shelf_level: L2
+  slot_index: 4
+  world_pose:
+  - 2.3958
+  - -1.07
+  - 0.56
+  - 1.5929
+  dock_pose:
+  - 2.3958
+  - -0.425
+  - -1.5708
+- box_id: qr_box_027
+  qr_payload: GRAB-BOX-027|rack_c_north_w|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_027.png
+  rack_name: rack_c_north_w
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - -2.4539
+  - 1.07
+  - 0.41
+  - -1.6205
+  dock_pose:
+  - -2.4539
+  - 0.425
+  - 1.5708
+- box_id: qr_box_028
+  qr_payload: GRAB-BOX-028|rack_c_north_w|L1|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_028.png
+  rack_name: rack_c_north_w
+  shelf_level: L1
+  slot_index: 3
+  world_pose:
+  - -1.5746
+  - 1.07
+  - 0.41
+  - -1.5236
+  dock_pose:
+  - -1.5746
+  - 0.425
+  - 1.5708
+- box_id: qr_box_029
+  qr_payload: GRAB-BOX-029|rack_c_north_w|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_029.png
+  rack_name: rack_c_north_w
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - -1.1695
+  - 1.07
+  - 0.41
+  - -1.6102
+  dock_pose:
+  - -1.1695
+  - 0.425
+  - 1.5708
+- box_id: qr_box_030
+  qr_payload: GRAB-BOX-030|rack_c_north_w|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_030.png
+  rack_name: rack_c_north_w
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - -2.4061
+  - 1.07
+  - 0.56
+  - -1.57
+  dock_pose:
+  - -2.4061
+  - 0.425
+  - 1.5708
+- box_id: qr_box_031
+  qr_payload: GRAB-BOX-031|rack_c_north_w|L2|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_031.png
+  rack_name: rack_c_north_w
+  shelf_level: L2
+  slot_index: 3
+  world_pose:
+  - -1.5988
+  - 1.07
+  - 0.56
+  - -1.6046
+  dock_pose:
+  - -1.5988
+  - 0.425
+  - 1.5708
+- box_id: qr_box_032
+  qr_payload: GRAB-BOX-032|rack_c_north_e|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_032.png
+  rack_name: rack_c_north_e
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - 1.2
+  - 1.07
+  - 0.41
+  - -1.5329
+  dock_pose:
+  - 1.2
+  - 0.425
+  - 1.5708
+- box_id: qr_box_033
+  qr_payload: GRAB-BOX-033|rack_c_north_e|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_033.png
+  rack_name: rack_c_north_e
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 1.5765
+  - 1.07
+  - 0.41
+  - -1.615
+  dock_pose:
+  - 1.5765
+  - 0.425
+  - 1.5708
+- box_id: qr_box_034
+  qr_payload: GRAB-BOX-034|rack_c_north_e|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_034.png
+  rack_name: rack_c_north_e
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - 1.2013
+  - 1.07
+  - 0.56
+  - -1.6122
+  dock_pose:
+  - 1.2013
+  - 0.425
+  - 1.5708
+- box_id: qr_box_035
+  qr_payload: GRAB-BOX-035|rack_c_north_e|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_035.png
+  rack_name: rack_c_north_e
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - 1.5598
+  - 1.07
+  - 0.56
+  - -1.5447
+  dock_pose:
+  - 1.5598
+  - 0.425
+  - 1.5708
+- box_id: qr_box_036
+  qr_payload: GRAB-BOX-036|rack_c_north_e|L2|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_036.png
+  rack_name: rack_c_north_e
+  shelf_level: L2
+  slot_index: 3
+  world_pose:
+  - 1.984
+  - 1.07
+  - 0.56
+  - -1.5733
+  dock_pose:
+  - 1.984
+  - 0.425
+  - 1.5708
+- box_id: qr_box_037
+  qr_payload: GRAB-BOX-037|rack_n_mid_w|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_037.png
+  rack_name: rack_n_mid_w
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - -1.9951
+  - 1.88
+  - 0.41
+  - 1.5607
+  dock_pose:
+  - -1.9951
+  - 2.525
+  - -1.5708
+- box_id: qr_box_038
+  qr_payload: GRAB-BOX-038|rack_n_mid_w|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_038.png
+  rack_name: rack_n_mid_w
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - -1.1789
+  - 1.88
+  - 0.41
+  - 1.6108
+  dock_pose:
+  - -1.1789
+  - 2.525
+  - -1.5708
+- box_id: qr_box_039
+  qr_payload: GRAB-BOX-039|rack_n_mid_w|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_039.png
+  rack_name: rack_n_mid_w
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - -2.0276
+  - 1.88
+  - 0.56
+  - 1.5272
+  dock_pose:
+  - -2.0276
+  - 2.525
+  - -1.5708
+- box_id: qr_box_040
+  qr_payload: GRAB-BOX-040|rack_n_mid_w|L2|S3
+  texture_relpath: models/qr_playground_textures/textures/qr_box_040.png
+  rack_name: rack_n_mid_w
+  shelf_level: L2
+  slot_index: 3
+  world_pose:
+  - -1.5862
+  - 1.88
+  - 0.56
+  - 1.5796
+  dock_pose:
+  - -1.5862
+  - 2.525
+  - -1.5708
+- box_id: qr_box_041
+  qr_payload: GRAB-BOX-041|rack_n_mid_e|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_041.png
+  rack_name: rack_n_mid_e
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - 1.14
+  - 1.88
+  - 0.41
+  - 1.5446
+  dock_pose:
+  - 1.14
+  - 2.525
+  - -1.5708
+- box_id: qr_box_042
+  qr_payload: GRAB-BOX-042|rack_n_mid_e|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_042.png
+  rack_name: rack_n_mid_e
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 1.57
+  - 1.88
+  - 0.41
+  - 1.534
+  dock_pose:
+  - 1.57
+  - 2.525
+  - -1.5708
+- box_id: qr_box_043
+  qr_payload: GRAB-BOX-043|rack_n_mid_e|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_043.png
+  rack_name: rack_n_mid_e
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - 2.435
+  - 1.88
+  - 0.41
+  - 1.5681
+  dock_pose:
+  - 2.435
+  - 2.525
+  - -1.5708
+- box_id: qr_box_044
+  qr_payload: GRAB-BOX-044|rack_n_mid_e|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_044.png
+  rack_name: rack_n_mid_e
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - 1.6115
+  - 1.88
+  - 0.56
+  - 1.5398
+  dock_pose:
+  - 1.6115
+  - 2.525
+  - -1.5708
+- box_id: qr_box_045
+  qr_payload: GRAB-BOX-045|rack_n_mid_e|L2|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_045.png
+  rack_name: rack_n_mid_e
+  shelf_level: L2
+  slot_index: 4
+  world_pose:
+  - 2.4252
+  - 1.88
+  - 0.56
+  - 1.5632
+  dock_pose:
+  - 2.4252
+  - 2.525
+  - -1.5708
+- box_id: qr_box_046
+  qr_payload: GRAB-BOX-046|rack_n_wall_w|L1|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_046.png
+  rack_name: rack_n_wall_w
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - -2.409
+  - 4.02
+  - 0.41
+  - -1.6099
+  dock_pose:
+  - -2.409
+  - 3.375
+  - 1.5708
+- box_id: qr_box_047
+  qr_payload: GRAB-BOX-047|rack_n_wall_w|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_047.png
+  rack_name: rack_n_wall_w
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - -2.0075
+  - 4.02
+  - 0.41
+  - -1.6068
+  dock_pose:
+  - -2.0075
+  - 3.375
+  - 1.5708
+- box_id: qr_box_048
+  qr_payload: GRAB-BOX-048|rack_n_wall_w|L1|S4
+  texture_relpath: models/qr_playground_textures/textures/qr_box_048.png
+  rack_name: rack_n_wall_w
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - -1.1726
+  - 4.02
+  - 0.41
+  - -1.5333
+  dock_pose:
+  - -1.1726
+  - 3.375
+  - 1.5708
+- box_id: qr_box_049
+  qr_payload: GRAB-BOX-049|rack_n_wall_w|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_049.png
+  rack_name: rack_n_wall_w
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - -2.4084
+  - 4.02
+  - 0.56
+  - -1.5352
+  dock_pose:
+  - -2.4084
+  - 3.375
+  - 1.5708
+- box_id: qr_box_050
+  qr_payload: GRAB-BOX-050|rack_n_wall_w|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_050.png
+  rack_name: rack_n_wall_w
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - -1.9993
+  - 4.02
+  - 0.56
+  - -1.5667
+  dock_pose:
+  - -1.9993
+  - 3.375
+  - 1.5708
+- box_id: qr_box_051
+  qr_payload: GRAB-BOX-051|rack_n_wall_e|L1|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_051.png
+  rack_name: rack_n_wall_e
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 1.589
+  - 4.02
+  - 0.41
+  - -1.5994
+  dock_pose:
+  - 1.589
+  - 3.375
+  - 1.5708
+- box_id: qr_box_052
+  qr_payload: GRAB-BOX-052|rack_n_wall_e|L2|S1
+  texture_relpath: models/qr_playground_textures/textures/qr_box_052.png
+  rack_name: rack_n_wall_e
+  shelf_level: L2
+  slot_index: 1
+  world_pose:
+  - 1.1391
+  - 4.02
+  - 0.56
+  - -1.5829
+  dock_pose:
+  - 1.1391
+  - 3.375
+  - 1.5708
+- box_id: qr_box_053
+  qr_payload: GRAB-BOX-053|rack_n_wall_e|L2|S2
+  texture_relpath: models/qr_playground_textures/textures/qr_box_053.png
+  rack_name: rack_n_wall_e
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - 1.5736
+  - 4.02
+  - 0.56
+  - -1.5424
+  dock_pose:
+  - 1.5736
+  - 3.375
+  - 1.5708

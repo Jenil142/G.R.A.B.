@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<robot name="grab_same_bom_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="prefix" default=""/>
+  <xacro:arg name="use_sim" default="false"/>
+  <xacro:arg name="enable_imu" default="false"/>
+  <xacro:arg name="show_demo_box" default="false"/>
+  <xacro:arg name="controllers_file" default=""/>
+
+  <xacro:property name="prefix" value="$(arg prefix)"/>
+  <xacro:property name="use_sim" value="$(arg use_sim)"/>
+  <xacro:property name="enable_imu" value="$(arg enable_imu)"/>
+  <xacro:property name="show_demo_box" value="$(arg show_demo_box)"/>
+  <xacro:property name="controllers_file" value="$(arg controllers_file)"/>
+
+  <xacro:property name="dim" value="${xacro.load_yaml('$(find grab_same_bom_description)/config/same_bom_dimensions.yaml')}"/>
+  <xacro:property name="inertial" value="${xacro.load_yaml('$(find grab_same_bom_description)/config/same_bom_inertials.yaml')}"/>
+
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_materials.xacro"/>
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_inertials.xacro"/>
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_chassis.xacro"/>
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_frame.xacro"/>
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_sensors.xacro"/>
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_manipulator.xacro"/>
+  <xacro:include filename="$(find grab_same_bom_description)/urdf/same_bom_ros2_control.xacro"/>
+
+  <xacro:same_bom_chassis prefix="${prefix}" dim="${dim}" inertial="${inertial}"/>
+  <xacro:same_bom_frame prefix="${prefix}" show_demo_box="${show_demo_box}" dim="${dim}" inertial="${inertial}"/>
+  <xacro:same_bom_sensors prefix="${prefix}" enable_imu="${enable_imu}" dim="${dim}" inertial="${inertial}"/>
+  <xacro:same_bom_manipulator prefix="${prefix}" dim="${dim}" inertial="${inertial}"/>
+  <xacro:same_bom_ros2_control prefix="${prefix}" use_sim="${use_sim}" controllers_file="${controllers_file}"/>
+</robot>

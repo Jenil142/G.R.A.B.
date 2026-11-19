@@ -11,7 +11,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 
 install(
-  DIRECTORY config launch models rviz worlds
+  DIRECTORY config launch models rviz scripts worlds
   DESTINATION share/${PROJECT_NAME}
 )
 

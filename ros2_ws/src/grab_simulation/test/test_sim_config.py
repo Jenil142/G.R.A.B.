@@ -25,6 +25,7 @@ import os
 import subprocess
 
 from ament_index_python.packages import get_package_share_directory
+import cv2
 import yaml
 
 
@@ -122,3 +123,77 @@ def test_gz_bridge_yaml_and_rviz() -> None:
     launch_path = os.path.join(pkg_share, 'launch', 'sim.launch.py')
     with open(launch_path, 'r') as f:
         ast.parse(f.read(), filename=launch_path)
+
+    playground_launch = os.path.join(pkg_share, 'launch', 'playground.launch.py')
+    with open(playground_launch, 'r') as f:
+        ast.parse(f.read(), filename=playground_launch)
+
+
+def test_warehouse_playground_sdf_valid() -> None:
+    """Validate warehouse_playground.sdf using gz sdf -k."""
+    pkg_share = get_package_share_directory('grab_simulation')
+    models_dir = os.path.join(pkg_share, 'models')
+    sdf_file = os.path.join(pkg_share, 'worlds', 'warehouse_playground.sdf')
+    assert os.path.isfile(sdf_file), f'Missing playground world: {sdf_file}'
+    assert os.path.isfile(
+        os.path.join(models_dir, 'qr_playground_textures', 'model.config')
+    ), 'Missing qr_playground_textures/model.config'
+
+    env = os.environ.copy()
+    for var in ('SDF_PATH', 'GZ_SIM_RESOURCE_PATH'):
+        existing = env.get(var, '')
+        env[var] = f'{models_dir}:{existing}' if existing else models_dir
+
+    res = subprocess.run(
+        ['gz', 'sdf', '-k', sdf_file],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f'gz sdf -k failed for {sdf_file}:\n{res.stdout}\n{res.stderr}'
+
+
+def test_playground_unique_qr_codes_and_aisles() -> None:
+    """Verify 12 racks, aisle widths >= 1.60 m, and 100% unique OpenCV-decodable QR textures."""
+    pkg_share = get_package_share_directory('grab_simulation')
+    manifest_path = os.path.join(pkg_share, 'worlds', 'warehouse_playground_manifest.yaml')
+    assert os.path.isfile(manifest_path), f'Missing playground manifest: {manifest_path}'
+
+    with open(manifest_path, 'r') as f:
+        manifest = yaml.safe_load(f)
+
+    racks = manifest['racks']
+    aisles = manifest['aisles']
+    boxes = manifest['boxes']
+
+    assert len(racks) == 12
+    assert len(boxes) >= 36
+    assert len(aisles) >= 6
+    for aisle in aisles:
+        assert aisle['clear_width_m'] >= 1.60, f'Aisle too narrow: {aisle}'
+
+    counts_by_rack = {rack['name']: 0 for rack in racks}
+    seen_payloads = set()
+    detector = cv2.QRCodeDetector()
+
+    for box in boxes:
+        rack_name = box['rack_name']
+        assert rack_name in counts_by_rack
+        counts_by_rack[rack_name] += 1
+
+        payload = box['qr_payload']
+        assert payload not in seen_payloads, f'Duplicate QR payload: {payload}'
+        seen_payloads.add(payload)
+
+        tex_path = os.path.join(pkg_share, box['texture_relpath'])
+        assert os.path.isfile(tex_path), f'Missing QR texture: {tex_path}'
+        img = cv2.imread(tex_path)
+        assert img is not None, f'Unable to read QR texture: {tex_path}'
+        decoded, _, _ = detector.detectAndDecode(img)
+        assert decoded == payload, (
+            f'QR decode mismatch for {tex_path}: expected {payload!r}, got {decoded!r}'
+        )
+
+    for rack_name, count in counts_by_rack.items():
+        assert count >= 3, f'Rack {rack_name} has only {count} boxes (expected >= 3)'

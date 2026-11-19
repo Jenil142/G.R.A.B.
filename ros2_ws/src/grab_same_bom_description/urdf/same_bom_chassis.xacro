@@ -1,0 +1,320 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="same_bom_wheel" params="prefix:='' side origin_xyz dim inertial">
+    <xacro:property name="wheel_radius" value="${dim['same_bom_dimensions']['wheels']['radius']}"/>
+    <xacro:property name="tyre_width" value="${dim['same_bom_dimensions']['wheels']['tyre_width']}"/>
+    <xacro:property name="w_mass" value="${inertial['same_bom_inertials']['wheel']['mass']}"/>
+    <xacro:property name="w_vel" value="${dim['assumed_limits']['wheels']['velocity']}"/>
+    <xacro:property name="w_eff" value="${dim['assumed_limits']['wheels']['effort']}"/>
+    <xacro:property name="w_mu1" value="${dim['assumed_limits']['wheels']['mu1']}"/>
+    <xacro:property name="w_mu2" value="${dim['assumed_limits']['wheels']['mu2']}"/>
+
+    <joint name="${prefix}${side}_wheel_joint" type="continuous">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}${side}_wheel_link"/>
+      <origin xyz="${origin_xyz[0]} ${origin_xyz[1]} ${origin_xyz[2]}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="${w_eff}" velocity="${w_vel}"/>
+    </joint>
+
+    <link name="${prefix}${side}_wheel_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="1.57079632679 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${tyre_width}"/>
+        </geometry>
+        <material name="sb_wheel_dark"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="1.57079632679 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${tyre_width}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_cylinder_inertia
+        mass="${w_mass}"
+        xyz="0 0 0"
+        rpy="1.57079632679 0 0"
+        radius="${wheel_radius}"
+        length="${tyre_width}"/>
+    </link>
+
+    <joint name="${prefix}${side}_wheel_hub_visual_joint" type="fixed">
+      <parent link="${prefix}${side}_wheel_link"/>
+      <child link="${prefix}${side}_wheel_hub_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}${side}_wheel_hub_visual_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="1.57079632679 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius * 0.62}" length="${tyre_width + 0.003}"/>
+        </geometry>
+        <material name="sb_metal_silver"/>
+      </visual>
+    </link>
+
+    <gazebo reference="${prefix}${side}_wheel_link">
+      <mu1>${w_mu1}</mu1>
+      <mu2>${w_mu2}</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="same_bom_caster" params="prefix:='' pos origin_xyz dim inertial">
+    <xacro:property name="c_radius" value="${dim['same_bom_dimensions']['casters']['radius']}"/>
+    <xacro:property name="c_mass" value="${inertial['same_bom_inertials']['caster']['mass']}"/>
+    <xacro:property name="c_mu1" value="${dim['assumed_limits']['casters']['mu1']}"/>
+    <xacro:property name="c_mu2" value="${dim['assumed_limits']['casters']['mu2']}"/>
+
+    <joint name="${prefix}caster_${pos}_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}caster_${pos}_link"/>
+      <origin xyz="${origin_xyz[0]} ${origin_xyz[1]} ${origin_xyz[2]}" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}caster_${pos}_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <sphere radius="${c_radius}"/>
+        </geometry>
+        <material name="sb_caster_orange"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <sphere radius="${c_radius}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_sphere_inertia
+        mass="${c_mass}"
+        xyz="0 0 0"
+        rpy="0 0 0"
+        radius="${c_radius}"/>
+    </link>
+
+    <gazebo reference="${prefix}caster_${pos}_link">
+      <mu1>${c_mu1}</mu1>
+      <mu2>${c_mu2}</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="same_bom_chassis" params="prefix:='' dim inertial">
+    <xacro:property name="base_xyz" value="${dim['same_bom_dimensions']['base_link']['origin_xyz']}"/>
+    <xacro:property name="rear_c_xyz" value="${dim['same_bom_dimensions']['base_link']['rear_collision_origin_xyz']}"/>
+    <xacro:property name="rear_c_sz" value="${dim['same_bom_dimensions']['base_link']['rear_collision_size']}"/>
+    <xacro:property name="skid_c_xyz" value="${dim['same_bom_dimensions']['base_link']['skid_collision_origin_xyz']}"/>
+    <xacro:property name="skid_c_sz" value="${dim['same_bom_dimensions']['base_link']['skid_collision_size']}"/>
+    <xacro:property name="deck_c_xyz" value="${dim['same_bom_dimensions']['base_link']['deck_collision_origin_xyz']}"/>
+    <xacro:property name="deck_c_sz" value="${dim['same_bom_dimensions']['base_link']['deck_collision_size']}"/>
+    <xacro:property name="bat_xyz" value="${dim['same_bom_dimensions']['base_link']['battery_origin_xyz']}"/>
+    <xacro:property name="bat_sz" value="${dim['same_bom_dimensions']['base_link']['battery_size']}"/>
+    <xacro:property name="base_i" value="${inertial['same_bom_inertials']['base_link']}"/>
+
+    <link name="${prefix}base_footprint"/>
+
+    <joint name="${prefix}base_footprint_joint" type="fixed">
+      <parent link="${prefix}base_footprint"/>
+      <child link="${prefix}base_link"/>
+      <origin xyz="${base_xyz[0]} ${base_xyz[1]} ${base_xyz[2]}" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}base_link">
+      <visual>
+        <origin xyz="0.0250 0.0 0.0135" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1400 0.2600 0.0770"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.0 0.0 -0.0210" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.4000 0.2600 0.0080"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.1225 0.1120 -0.0090" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1550 0.0360 0.0160"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.1225 -0.1120 -0.0090" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1550 0.0360 0.0160"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.1225 0.1120 0.0410" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1550 0.0360 0.0220"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.1225 -0.1120 0.0410" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1550 0.0360 0.0220"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.1890 0.1120 0.0135" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0220 0.0360 0.0770"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.1890 -0.1120 0.0135" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0220 0.0360 0.0770"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.1075 0.0990 0.0175" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0250 0.0620 0.0690"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.1075 -0.0990 0.0175" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0250 0.0620 0.0690"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.1475 0.0990 -0.0110" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1050 0.0620 0.0120"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.1475 -0.0990 -0.0110" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1050 0.0620 0.0120"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.1475 0.0990 0.0480" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1050 0.0620 0.0080"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <visual>
+        <origin xyz="0.1475 -0.0990 0.0480" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.1050 0.0620 0.0080"/>
+        </geometry>
+        <material name="sb_chassis_gray"/>
+      </visual>
+      <collision>
+        <origin xyz="${rear_c_xyz[0]} ${rear_c_xyz[1]} ${rear_c_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${rear_c_sz[0]} ${rear_c_sz[1]} ${rear_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <collision>
+        <origin xyz="${skid_c_xyz[0]} ${skid_c_xyz[1]} ${skid_c_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${skid_c_sz[0]} ${skid_c_sz[1]} ${skid_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <collision>
+        <origin xyz="${deck_c_xyz[0]} ${deck_c_xyz[1]} ${deck_c_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${deck_c_sz[0]} ${deck_c_sz[1]} ${deck_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_box_inertia
+        mass="${base_i['mass']}"
+        xyz="${base_i['com_xyz'][0]} ${base_i['com_xyz'][1]} ${base_i['com_xyz'][2]}"
+        rpy="0 0 0"
+        x="${base_i['box_size'][0]}"
+        y="${base_i['box_size'][1]}"
+        z="${base_i['box_size'][2]}"/>
+    </link>
+
+    <joint name="${prefix}base_deck_visual_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}base_deck_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}base_deck_visual_link">
+      <visual>
+        <origin xyz="0.0 0.0 0.0560" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.4000 0.2600 0.0080"/>
+        </geometry>
+        <material name="sb_deck_dark"/>
+      </visual>
+    </link>
+
+    <joint name="${prefix}base_battery_visual_joint" type="fixed">
+      <parent link="${prefix}base_link"/>
+      <child link="${prefix}base_battery_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}base_battery_visual_link">
+      <visual>
+        <origin xyz="${bat_xyz[0]} ${bat_xyz[1]} ${bat_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${bat_sz[0]} ${bat_sz[1]} ${bat_sz[2]}"/>
+        </geometry>
+        <material name="sb_battery_blue"/>
+      </visual>
+    </link>
+
+    <xacro:same_bom_wheel
+      prefix="${prefix}"
+      side="left"
+      origin_xyz="${dim['same_bom_dimensions']['wheels']['left_origin_xyz']}"
+      dim="${dim}"
+      inertial="${inertial}"/>
+
+    <xacro:same_bom_wheel
+      prefix="${prefix}"
+      side="right"
+      origin_xyz="${dim['same_bom_dimensions']['wheels']['right_origin_xyz']}"
+      dim="${dim}"
+      inertial="${inertial}"/>
+
+    <xacro:same_bom_caster
+      prefix="${prefix}"
+      pos="front_left"
+      origin_xyz="${dim['same_bom_dimensions']['casters']['front_left_xyz']}"
+      dim="${dim}"
+      inertial="${inertial}"/>
+    <xacro:same_bom_caster
+      prefix="${prefix}"
+      pos="front_right"
+      origin_xyz="${dim['same_bom_dimensions']['casters']['front_right_xyz']}"
+      dim="${dim}"
+      inertial="${inertial}"/>
+    <xacro:same_bom_caster
+      prefix="${prefix}"
+      pos="rear_left"
+      origin_xyz="${dim['same_bom_dimensions']['casters']['rear_left_xyz']}"
+      dim="${dim}"
+      inertial="${inertial}"/>
+    <xacro:same_bom_caster
+      prefix="${prefix}"
+      pos="rear_right"
+      origin_xyz="${dim['same_bom_dimensions']['casters']['rear_right_xyz']}"
+      dim="${dim}"
+      inertial="${inertial}"/>
+  </xacro:macro>
+</robot>

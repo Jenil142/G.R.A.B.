@@ -1,0 +1,66 @@
+# BOM-derived inertial parameters (kg, m) for GRAB v2 Pro.
+# Total nominal robot mass (without optional 0.02 kg IMU): 13.00 kg.
+# Low-slung LiFePO4 battery ballast + wide 0.390 x 0.310 m support polygon
+# guarantees positive ZMP stability margin (> +140 mm) with a 2.0 kg payload.
+
+inertial_estimates:
+  base_link:
+    mass: 8.20
+    com_xyz: [-0.0150, 0.0, 0.0050]
+    box_size: [0.4800, 0.3800, 0.1100]
+
+  rear_rack_link:
+    mass: 1.45
+    com_xyz: [0.0, 0.0, 0.2900]
+    box_size: [0.1500, 0.3300, 0.5400]
+
+  portal_gantry_bridge_link:
+    mass: 0.45
+    com_xyz: [-0.0250, 0.0, 0.0]
+    box_size: [0.3600, 0.3300, 0.0250]
+
+  wheel:
+    mass: 0.40
+    com_xyz: [0.0, 0.0, 0.0]
+    radius: 0.0600
+    length: 0.0360
+
+  caster:
+    mass: 0.10
+    com_xyz: [0.0, 0.0, 0.0050]
+    radius: 0.0250
+
+  laser_frame:
+    mass: 0.17
+    com_xyz: [0.0, 0.0, 0.0]
+    box_size: [0.0700, 0.0700, 0.0360]
+
+  rear_laser_frame:
+    mass: 0.13
+    com_xyz: [0.0, 0.0, 0.0]
+    box_size: [0.0600, 0.0600, 0.0360]
+
+  imu_link:
+    mass: 0.02
+    com_xyz: [0.0, 0.0, 0.0]
+    box_size: [0.0280, 0.0280, 0.0080]
+
+  mast_rotator_link:
+    mass: 0.75
+    com_xyz: [0.0, 0.0, 0.2500]
+    box_size: [0.0850, 0.0850, 0.5400]
+
+  lift_carriage_link:
+    mass: 0.50
+    com_xyz: [0.0400, 0.0, 0.0]
+    box_size: [0.1800, 0.1750, 0.0900]
+
+  camera_link:
+    mass: 0.03
+    com_xyz: [0.0, 0.0, 0.0]
+    box_size: [0.0220, 0.0680, 0.0260]
+
+  suction_head_link:
+    mass: 0.12
+    com_xyz: [0.0450, 0.0, 0.0150]
+    box_size: [0.0800, 0.1450, 0.0680]

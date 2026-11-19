@@ -1,0 +1,348 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="same_bom_manipulator" params="prefix:='' dim inertial">
+    <xacro:property name="lift_xyz" value="${dim['same_bom_dimensions']['lift_carriage']['origin_xyz']}"/>
+    <xacro:property name="lift_c_xyz" value="${dim['same_bom_dimensions']['lift_carriage']['collision_box_origin_xyz']}"/>
+    <xacro:property name="lift_c_sz" value="${dim['same_bom_dimensions']['lift_carriage']['collision_box_size']}"/>
+    <xacro:property name="lift_lim" value="${dim['assumed_limits']['lift_joint']}"/>
+    <xacro:property name="lift_i" value="${inertial['same_bom_inertials']['lift_carriage_link']}"/>
+
+    <xacro:property name="turn_xyz" value="${dim['same_bom_dimensions']['turntable']['origin_xyz']}"/>
+    <xacro:property name="tray_main_xyz" value="${dim['same_bom_dimensions']['turntable']['tray_main_origin_xyz']}"/>
+    <xacro:property name="tray_main_sz" value="${dim['same_bom_dimensions']['turntable']['tray_main_size']}"/>
+    <xacro:property name="tray_tongue_xyz" value="${dim['same_bom_dimensions']['turntable']['tray_tongue_origin_xyz']}"/>
+    <xacro:property name="tray_tongue_sz" value="${dim['same_bom_dimensions']['turntable']['tray_tongue_size']}"/>
+    <xacro:property name="turn_c_xyz" value="${dim['same_bom_dimensions']['turntable']['collision_box_origin_xyz']}"/>
+    <xacro:property name="turn_c_sz" value="${dim['same_bom_dimensions']['turntable']['collision_box_size']}"/>
+    <xacro:property name="turn_lim" value="${dim['assumed_limits']['turntable_joint']}"/>
+    <xacro:property name="turn_i" value="${inertial['same_bom_inertials']['turntable_link']}"/>
+
+    <xacro:property name="cam_xyz" value="${dim['same_bom_dimensions']['camera']['origin_xyz']}"/>
+    <xacro:property name="cam_opt_rpy" value="${dim['same_bom_dimensions']['camera']['optical_rpy']}"/>
+    <xacro:property name="cam_c_sz" value="${dim['same_bom_dimensions']['camera']['collision_box_size']}"/>
+    <xacro:property name="cam_i" value="${inertial['same_bom_inertials']['camera_link']}"/>
+
+    <xacro:property name="suc_xyz" value="${dim['same_bom_dimensions']['suction_head']['origin_xyz']}"/>
+    <xacro:property name="suc_tcp_xyz" value="${dim['same_bom_dimensions']['suction_head']['tcp_origin_xyz']}"/>
+    <xacro:property name="cup_r" value="${dim['same_bom_dimensions']['suction_head']['cup_radius']}"/>
+    <xacro:property name="suc_c_xyz" value="${dim['same_bom_dimensions']['suction_head']['collision_box_origin_xyz']}"/>
+    <xacro:property name="suc_c_sz" value="${dim['same_bom_dimensions']['suction_head']['collision_box_size']}"/>
+    <xacro:property name="suc_lim" value="${dim['assumed_limits']['suction_slide_joint']}"/>
+    <xacro:property name="suc_i" value="${inertial['same_bom_inertials']['suction_head_link']}"/>
+
+    <joint name="${prefix}lift_joint" type="prismatic">
+      <parent link="${prefix}fixed_mast_link"/>
+      <child link="${prefix}lift_carriage_link"/>
+      <origin xyz="${lift_xyz[0]} ${lift_xyz[1]} ${lift_xyz[2]}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit
+        lower="${lift_lim['lower']}"
+        upper="${lift_lim['upper']}"
+        effort="${lift_lim['effort']}"
+        velocity="${lift_lim['velocity']}"/>
+      <dynamics damping="${lift_lim['damping']}" friction="${lift_lim['friction']}"/>
+    </joint>
+
+    <link name="${prefix}lift_carriage_link">
+      <visual>
+        <origin xyz="0.0 0.1150 -0.0160" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0560 0.0300 0.0440"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="0.0 -0.1150 -0.0160" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0560 0.0300 0.0440"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="0.0180 0.1120 -0.0210" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0440 0.0180 0.0140"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="0.0180 -0.1120 -0.0210" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0440 0.0180 0.0140"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="0.0300 0.0 -0.0210" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0420 0.2420 0.0120"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <collision>
+        <origin xyz="${lift_c_xyz[0]} ${lift_c_xyz[1]} ${lift_c_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${lift_c_sz[0]} ${lift_c_sz[1]} ${lift_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_box_inertia
+        mass="${lift_i['mass']}"
+        xyz="${lift_i['com_xyz'][0]} ${lift_i['com_xyz'][1]} ${lift_i['com_xyz'][2]}"
+        rpy="0 0 0"
+        x="${lift_i['box_size'][0]}"
+        y="${lift_i['box_size'][1]}"
+        z="${lift_i['box_size'][2]}"/>
+    </link>
+
+    <joint name="${prefix}carriage_motor_visual_joint" type="fixed">
+      <parent link="${prefix}lift_carriage_link"/>
+      <child link="${prefix}carriage_motor_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}carriage_motor_visual_link">
+      <visual>
+        <origin xyz="0.0300 0.0 -0.0410" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0420 0.0420 0.0280"/>
+        </geometry>
+        <material name="sb_lidar_dark"/>
+      </visual>
+    </link>
+
+    <joint name="${prefix}turntable_joint" type="revolute">
+      <parent link="${prefix}lift_carriage_link"/>
+      <child link="${prefix}turntable_link"/>
+      <origin xyz="${turn_xyz[0]} ${turn_xyz[1]} ${turn_xyz[2]}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit
+        lower="${turn_lim['lower']}"
+        upper="${turn_lim['upper']}"
+        effort="${turn_lim['effort']}"
+        velocity="${turn_lim['velocity']}"/>
+      <dynamics damping="${turn_lim['damping']}" friction="${turn_lim['friction']}"/>
+    </joint>
+
+    <link name="${prefix}turntable_link">
+      <visual>
+        <origin xyz="${tray_main_xyz[0]} ${tray_main_xyz[1]} ${tray_main_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${tray_main_sz[0]} ${tray_main_sz[1]} ${tray_main_sz[2]}"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="${tray_tongue_xyz[0]} ${tray_tongue_xyz[1]} ${tray_tongue_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${tray_tongue_sz[0]} ${tray_tongue_sz[1]} ${tray_tongue_sz[2]}"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="${tray_main_xyz[0]} 0.0560 0.0150" rpy="0 0 0"/>
+        <geometry>
+          <box size="${tray_main_sz[0]} 0.0040 0.0120"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="${tray_main_xyz[0]} -0.0560 0.0150" rpy="0 0 0"/>
+        <geometry>
+          <box size="${tray_main_sz[0]} 0.0040 0.0120"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.0510 0.0 0.0420" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0080 0.0280 0.0720"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.0030 0.0 0.0750" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0960 0.0240 0.0060"/>
+        </geometry>
+        <material name="sb_carriage_blue"/>
+      </visual>
+      <collision>
+        <origin xyz="${turn_c_xyz[0]} ${turn_c_xyz[1]} ${turn_c_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${turn_c_sz[0]} ${turn_c_sz[1]} ${turn_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_box_inertia
+        mass="${turn_i['mass']}"
+        xyz="${turn_i['com_xyz'][0]} ${turn_i['com_xyz'][1]} ${turn_i['com_xyz'][2]}"
+        rpy="0 0 0"
+        x="${turn_i['box_size'][0]}"
+        y="${turn_i['box_size'][1]}"
+        z="${turn_i['box_size'][2]}"/>
+    </link>
+
+    <joint name="${prefix}camera_joint" type="fixed">
+      <parent link="${prefix}turntable_link"/>
+      <child link="${prefix}camera_link"/>
+      <origin xyz="${cam_xyz[0]} ${cam_xyz[1]} ${cam_xyz[2]}" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}camera_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${cam_c_sz[0]} ${cam_c_sz[1]} ${cam_c_sz[2]}"/>
+        </geometry>
+        <material name="sb_lidar_dark"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <box size="${cam_c_sz[0]} ${cam_c_sz[1]} ${cam_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_box_inertia
+        mass="${cam_i['mass']}"
+        xyz="${cam_i['com_xyz'][0]} ${cam_i['com_xyz'][1]} ${cam_i['com_xyz'][2]}"
+        rpy="0 0 0"
+        x="${cam_i['box_size'][0]}"
+        y="${cam_i['box_size'][1]}"
+        z="${cam_i['box_size'][2]}"/>
+    </link>
+
+    <joint name="${prefix}camera_lens_visual_joint" type="fixed">
+      <parent link="${prefix}camera_link"/>
+      <child link="${prefix}camera_lens_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}camera_lens_visual_link">
+      <visual>
+        <origin xyz="0.0070 0.0 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="0.0055" length="0.0050"/>
+        </geometry>
+        <material name="sb_optic_blue"/>
+      </visual>
+    </link>
+
+    <joint name="${prefix}camera_optical_joint" type="fixed">
+      <parent link="${prefix}camera_link"/>
+      <child link="${prefix}camera_optical_frame"/>
+      <origin xyz="0 0 0" rpy="${cam_opt_rpy[0]} ${cam_opt_rpy[1]} ${cam_opt_rpy[2]}"/>
+    </joint>
+    <link name="${prefix}camera_optical_frame"/>
+
+    <gazebo reference="${prefix}camera_link">
+      <sensor name="${prefix}camera_sensor" type="camera">
+        <topic>camera/image_raw</topic>
+        <update_rate>30</update_rate>
+        <always_on>true</always_on>
+        <visualize>true</visualize>
+        <gz_frame_id>${prefix}camera_optical_frame</gz_frame_id>
+        <camera>
+          <camera_info_topic>camera/camera_info</camera_info_topic>
+          <horizontal_fov>1.0856</horizontal_fov>
+          <image>
+            <width>640</width>
+            <height>480</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>0.03</near>
+            <far>10.0</far>
+          </clip>
+        </camera>
+      </sensor>
+    </gazebo>
+
+    <joint name="${prefix}suction_slide_joint" type="prismatic">
+      <parent link="${prefix}turntable_link"/>
+      <child link="${prefix}suction_head_link"/>
+      <origin xyz="${suc_xyz[0]} ${suc_xyz[1]} ${suc_xyz[2]}" rpy="0 0 0"/>
+      <axis xyz="1 0 0"/>
+      <limit
+        lower="${suc_lim['lower']}"
+        upper="${suc_lim['upper']}"
+        effort="${suc_lim['effort']}"
+        velocity="${suc_lim['velocity']}"/>
+      <dynamics damping="${suc_lim['damping']}" friction="${suc_lim['friction']}"/>
+    </joint>
+
+    <link name="${prefix}suction_head_link">
+      <visual>
+        <origin xyz="0.0380 0.0 0.0" rpy="0 0 0"/>
+        <geometry>
+          <box size="0.0160 0.1100 0.0260"/>
+        </geometry>
+        <material name="sb_suction_red"/>
+      </visual>
+      <collision>
+        <origin xyz="${suc_c_xyz[0]} ${suc_c_xyz[1]} ${suc_c_xyz[2]}" rpy="0 0 0"/>
+        <geometry>
+          <box size="${suc_c_sz[0]} ${suc_c_sz[1]} ${suc_c_sz[2]}"/>
+        </geometry>
+      </collision>
+      <xacro:sb_box_inertia
+        mass="${suc_i['mass']}"
+        xyz="${suc_i['com_xyz'][0]} ${suc_i['com_xyz'][1]} ${suc_i['com_xyz'][2]}"
+        rpy="0 0 0"
+        x="${suc_i['box_size'][0]}"
+        y="${suc_i['box_size'][1]}"
+        z="${suc_i['box_size'][2]}"/>
+    </link>
+
+    <joint name="${prefix}suction_rods_visual_joint" type="fixed">
+      <parent link="${prefix}suction_head_link"/>
+      <child link="${prefix}suction_rods_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}suction_rods_visual_link">
+      <visual>
+        <origin xyz="-0.0040 0.0360 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="0.0040" length="0.0840"/>
+        </geometry>
+        <material name="sb_metal_silver"/>
+      </visual>
+      <visual>
+        <origin xyz="-0.0040 -0.0360 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="0.0040" length="0.0840"/>
+        </geometry>
+        <material name="sb_metal_silver"/>
+      </visual>
+    </link>
+
+    <joint name="${prefix}suction_cups_visual_joint" type="fixed">
+      <parent link="${prefix}suction_head_link"/>
+      <child link="${prefix}suction_cups_visual_link"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="${prefix}suction_cups_visual_link">
+      <visual>
+        <origin xyz="0.0540 0.0350 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="${cup_r}" length="0.0160"/>
+        </geometry>
+        <material name="sb_wheel_dark"/>
+      </visual>
+      <visual>
+        <origin xyz="0.0540 -0.0350 0.0" rpy="0 1.57079632679 0"/>
+        <geometry>
+          <cylinder radius="${cup_r}" length="0.0160"/>
+        </geometry>
+        <material name="sb_wheel_dark"/>
+      </visual>
+    </link>
+
+    <joint name="${prefix}suction_tcp_joint" type="fixed">
+      <parent link="${prefix}suction_head_link"/>
+      <child link="${prefix}suction_tcp_link"/>
+      <origin xyz="${suc_tcp_xyz[0]} ${suc_tcp_xyz[1]} ${suc_tcp_xyz[2]}" rpy="0 0 0"/>
+    </joint>
+    <link name="${prefix}suction_tcp_link"/>
+  </xacro:macro>
+</robot>

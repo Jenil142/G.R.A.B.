@@ -1,21 +1,68 @@
 # ROS 2 Interfaces
 
-Status: DRAFT. Pending CAD and protocol freeze.
+Status: ACTIVE (Phase 3 Navigation and Rack Alignment Freeze).
 
 ## 1. Custom Interface Package (`grab_interfaces`)
 
-- `msg/`: Custom state, detection, and telemetry messages
-- `srv/`: Synchronous configuration and query services
-- `action/`: Preemptible navigation, perception, and manipulation actions
+### 1.1 `grab_interfaces/action/AlignToRack.action`
 
-## 2. Standard Topic Contracts (Planned)
+Action endpoint: `/grab/align_to_rack`
 
-- `/cmd_vel`: Base velocity commands
-- `/odom`: Wheel/fused odometry
-- `/scan`: Planar LiDAR scan
-- `/tf` and `/tf_static`: Coordinate transforms
-- `/diagnostics`: Aggregated node health
+```
+string rack_id
+float32 target_standoff_m
+float32 lateral_offset_m
+float32 distance_tolerance_m
+float32 yaw_tolerance_rad
+float32 timeout_sec
+---
+bool success
+float32 final_standoff_error_m
+float32 final_yaw_error_rad
+string message
+---
+float32 current_standoff_m
+float32 standoff_error_m
+float32 yaw_error_rad
+string phase
+```
 
-## 3. Freeze Criteria
+- **Goal:**
+  - `rack_id`: Target rack identifier (`"rack_a"` or `"rack_b"`).
+  - `target_standoff_m`: Target perpendicular distance from `laser_frame` to the rack front plane in meters (default `0.45 m` if `<= 0.05 m`).
+  - `lateral_offset_m`: Optional lateral offset in meters from visual barcode alignment (`0.0 m` during LiDAR squaring).
+  - `distance_tolerance_m`: Acceptable standoff error band in meters (default `0.02 m`).
+  - `yaw_tolerance_rad`: Acceptable yaw error band in radians (default `0.03 rad`).
+  - `timeout_sec`: Maximum duration in seconds before aborting (default `15.0 s`).
+- **Result:**
+  - `success`: `true` if the robot settled within `distance_tolerance_m` and `yaw_tolerance_rad`.
+  - `final_standoff_error_m`: Measured standoff error at termination (`current_standoff_m - target_standoff_m`).
+  - `final_yaw_error_rad`: Measured yaw alignment error at termination in radians.
+  - `message`: Diagnostic result summary.
+- **Feedback:**
+  - `current_standoff_m`: Current estimated perpendicular standoff from `laser_frame` to the rack front plane.
+  - `standoff_error_m`: Current standoff error in meters.
+  - `yaw_error_rad`: Current yaw error in radians.
+  - `phase`: Active controller phase (`"ACQUIRING_SCAN"`, `"ALIGNING_YAW"`, `"ADJUSTING_STANDOFF"`, `"SETTLED"`).
 
-- Message fields, units, and action feedback/result schemas must be frozen before cross-package implementation.
+## 2. Navigation Package (`grab_navigation`) Contracts
+
+### 2.1 Coordinate Frames & Footprint
+- Global frame: `map`
+- Odometry frame: `odom`
+- Base frame: `base_footprint`
+- Planar LiDAR frame: `laser_frame` at `(+0.2229, 0.0000, +0.2341) m` relative to `base_footprint`
+- Exact polygonal CAD footprint in `base_footprint`:
+  `[[0.260, 0.140], [0.260, -0.140], [-0.160, -0.140], [-0.160, 0.140]]`
+
+### 2.2 Nodes, Topics, and Actions
+- `slam_toolbox` (`mapping.launch.py`): Subscribes to `/scan` (`sensor_msgs/msg/LaserScan`) and `/tf`, publishes `/map` (`nav_msgs/msg/OccupancyGrid`) and `map -> odom` TF.
+- `map_server` (`navigation.launch.py`): Serves `maps/warehouse_map.yaml` (`0.05 m/px`, `140 x 140`) on `/map`.
+- `amcl` (`navigation.launch.py`): Subscribes to `/scan` and `/map`, initializes at `(0.0, 0.0, 0.0)` in `map`, and broadcasts `map -> odom` TF.
+- `bt_navigator`, `planner_server` (`nav2_navfn_planner::NavfnPlanner`), `controller_server` (`nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController`), `behavior_server`, `velocity_smoother`, `collision_monitor`:
+  - Expose `/navigate_to_pose` (`nav2_msgs/action/NavigateToPose`) and `/navigate_through_poses`.
+  - Velocity pipeline uses `geometry_msgs/msg/TwistStamped` (`enable_stamped_cmd_vel: true`): `controller_server` / `behavior_server` -> `/cmd_vel_nav` -> `velocity_smoother` -> `/cmd_vel_smoothed` -> `collision_monitor` -> `/cmd_vel` (`diff_drive_controller`).
+- `rack_aligner` (`rack_aligner_node`):
+  - Action server: `/grab/align_to_rack` (`grab_interfaces/action/AlignToRack`).
+  - Subscribes to `/scan` (`sensor_msgs/msg/LaserScan`).
+  - Publishes `geometry_msgs/msg/TwistStamped` on `/cmd_vel` during terminal rack alignment.

@@ -26,9 +26,9 @@
         <material name="wheel_dark"/>
       </visual>
       <collision>
-        <origin xyz="0 0 0" rpy="1.57079632679 0 0"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
         <geometry>
-          <cylinder radius="${wheel_radius}" length="${tyre_width}"/>
+          <sphere radius="${wheel_radius}"/>
         </geometry>
       </collision>
       <xacro:cylinder_inertia

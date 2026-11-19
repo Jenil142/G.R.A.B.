@@ -1,0 +1,130 @@
+# Industrial engineering dimensions (in meters and radians) for GRAB v2 Pro.
+# Coordinate convention: REP-103 (+X forward, +Y left, +Z up).
+
+cad_measured:
+  base_link:
+    origin_xyz: [0.0, 0.0, 0.0600]
+    body_box_origin_xyz: [0.0, 0.0, 0.0150]
+    body_box_size: [0.4800, 0.3800, 0.1100]
+    battery_ballast_origin_xyz: [-0.0150, 0.0, -0.0050]
+    battery_ballast_size: [0.2800, 0.2400, 0.0600]
+    bumper_front_origin_xyz: [0.2380, 0.0, 0.0100]
+    bumper_front_size: [0.0240, 0.3840, 0.0950]
+    bumper_rear_origin_xyz: [-0.2380, 0.0, 0.0100]
+    bumper_rear_size: [0.0240, 0.3840, 0.0950]
+
+  rear_rack:
+    origin_xyz: [-0.1350, 0.0, 0.0700]
+    collision_box_origin_xyz: [0.0, 0.0, 0.2700]
+    collision_box_size: [0.1500, 0.3300, 0.5400]
+    bay_1_origin_xyz: [0.0, 0.0, 0.1850]
+    bay_2_origin_xyz: [0.0, 0.0, 0.3550]
+    top_plate_z_footprint: 0.6700
+    retention_lip_height: 0.0150
+
+  portal_gantry_bridge:
+    origin_xyz: [0.1350, 0.0, 0.5400]
+    collision_box_origin_xyz: [-0.0250, 0.0, 0.0100]
+    collision_box_size: [0.3600, 0.3300, 0.0250]
+    upper_bearing_xyz: [0.1050, 0.0, 0.0]
+    bridge_z_footprint: 0.6700
+
+  wheels:
+    left_origin_xyz: [0.0, 0.1650, 0.0]
+    right_origin_xyz: [0.0, -0.1650, 0.0]
+    separation: 0.3300
+    radius: 0.0600
+    tyre_width: 0.0360
+
+  casters:
+    radius: 0.0250
+    spring_travel: 0.0080
+    spring_stiffness_n_m: 3500.0
+    damping_n_s_m: 80.0
+    front_left_xyz: [0.1950, 0.1550, -0.0350]
+    front_right_xyz: [0.1950, -0.1550, -0.0350]
+    rear_left_xyz: [-0.1950, 0.1550, -0.0350]
+    rear_right_xyz: [-0.1950, -0.1550, -0.0350]
+
+  lidar:
+    origin_xyz: [0.2150, 0.0, 0.0280]
+    scan_plane_z_footprint: 0.0880
+    top_z_footprint: 0.1060
+    collision_box_origin_xyz: [0.0, 0.0, 0.0]
+    collision_box_size: [0.0700, 0.0700, 0.0360]
+
+  rear_lidar:
+    origin_xyz: [-0.2150, 0.0, 0.0280]
+    scan_plane_z_footprint: 0.0880
+    top_z_footprint: 0.1060
+    collision_box_origin_xyz: [0.0, 0.0, 0.0]
+    collision_box_size: [0.0600, 0.0600, 0.0360]
+
+  mast_rotator:
+    origin_xyz: [0.1050, 0.0, 0.0700]
+    collision_box_origin_xyz: [0.0, 0.0, 0.2700]
+    collision_box_size: [0.0850, 0.0850, 0.5400]
+    lower_bearing_z_footprint: 0.1300
+    upper_bearing_z_footprint: 0.6700
+
+  lift_carriage:
+    origin_xyz: [0.0, 0.0, 0.1200]
+    collision_box_origin_xyz: [0.0850, 0.0, 0.0]
+    collision_box_size: [0.1800, 0.1750, 0.0900]
+    mesh_min_z: -0.0450
+    mesh_max_z: 0.0450
+    support_tray_origin_xyz: [0.1200, 0.0, -0.0320]
+    support_tray_size: [0.1600, 0.1650, 0.0080]
+    stowed_box_radius_m: 0.0950
+    extended_box_radius_m: 0.2500
+
+  camera:
+    origin_xyz: [0.0550, 0.0, 0.0520]
+    optical_rpy: [-1.57079632679, 0.0, -1.57079632679]
+    collision_box_size: [0.0220, 0.0680, 0.0260]
+
+  suction_head:
+    origin_xyz: [0.0, 0.0, 0.0]
+    collision_box_origin_xyz: [0.0550, 0.0, 0.0150]
+    collision_box_size: [0.0360, 0.1450, 0.0680]
+    tcp_origin_xyz: [0.0850, 0.0, 0.0150]
+    cup_count: 4
+    cup_radius_m: 0.0150
+
+assumed_limits:
+  imu:
+    origin_xyz: [0.0, 0.0, 0.0650]
+
+  mast_rotation_joint:
+    lower: -3.1416
+    upper: 3.1416
+    velocity: 1.8
+    effort: 25.0
+    damping: 0.4
+    friction: 0.08
+
+  lift_joint:
+    lower: 0.0000
+    upper: 0.3400
+    velocity: 0.35
+    effort: 350.0
+    damping: 1.0
+    friction: 0.2
+
+  suction_slide_joint:
+    lower: 0.0000
+    upper: 0.1600
+    velocity: 0.25
+    effort: 40.0
+    damping: 0.5
+    friction: 0.1
+
+  wheels:
+    velocity: 15.0
+    effort: 12.0
+    mu1: 1.1
+    mu2: 1.1
+
+  casters:
+    mu1: 0.01
+    mu2: 0.01

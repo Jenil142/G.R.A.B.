@@ -1,0 +1,16 @@
+string rack_id
+float32 target_standoff_m
+float32 lateral_offset_m
+float32 distance_tolerance_m
+float32 yaw_tolerance_rad
+float32 timeout_sec
+---
+bool success
+float32 final_standoff_error_m
+float32 final_yaw_error_rad
+string message
+---
+float32 current_standoff_m
+float32 standoff_error_m
+float32 yaw_error_rad
+string phase

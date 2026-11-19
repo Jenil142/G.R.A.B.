@@ -1,0 +1,56 @@
+same_bom_inertials:
+  base_link:
+    mass: 2.83
+    com_xyz: [-0.0450, 0.0, 0.0080]
+    box_size: [0.4000, 0.2600, 0.0850]
+
+  rear_rack_link:
+    mass: 0.55
+    com_xyz: [0.0, 0.0, 0.2050]
+    box_size: [0.1200, 0.2300, 0.4500]
+
+  wheel:
+    mass: 0.15
+    com_xyz: [0.0, 0.0, 0.0]
+    radius: 0.0500
+    length: 0.0265
+
+  caster:
+    mass: 0.03
+    com_xyz: [0.0, 0.0, 0.0]
+    radius: 0.0210
+
+  laser_frame:
+    mass: 0.17
+    com_xyz: [0.0, 0.0, -0.0020]
+    box_size: [0.0580, 0.0580, 0.0360]
+
+  imu_link:
+    mass: 0.02
+    com_xyz: [0.0, 0.0, 0.0]
+    box_size: [0.0250, 0.0250, 0.0050]
+
+  fixed_mast_link:
+    mass: 0.55
+    com_xyz: [-0.0050, 0.0, 0.2050]
+    box_size: [0.0500, 0.2460, 0.4500]
+
+  lift_carriage_link:
+    mass: 0.26
+    com_xyz: [0.0150, 0.0, -0.0200]
+    box_size: [0.0800, 0.2460, 0.0500]
+
+  turntable_link:
+    mass: 0.10
+    com_xyz: [0.0100, 0.0, 0.0100]
+    box_size: [0.1250, 0.1300, 0.0200]
+
+  camera_link:
+    mass: 0.02
+    com_xyz: [0.0, 0.0, 0.0]
+    box_size: [0.0120, 0.0250, 0.0240]
+
+  suction_head_link:
+    mass: 0.10
+    com_xyz: [0.0300, 0.0, 0.0]
+    box_size: [0.0900, 0.1100, 0.0300]

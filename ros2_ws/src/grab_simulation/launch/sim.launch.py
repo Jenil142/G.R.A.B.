@@ -43,9 +43,13 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
-def _launch_gazebo(context, world_file, models_dir, desc_parent_share):
+def _launch_gazebo(context, worlds_dir, models_dir, desc_parent_share):
     """Build Gazebo Sim ExecuteProcess with resource paths and optional headless flag."""
     headless_val = LaunchConfiguration('headless').perform(context).lower() == 'true'
+    world_arg = LaunchConfiguration('world').perform(context)
+    world_file = (
+        world_arg if os.path.isabs(world_arg) else os.path.join(worlds_dir, world_arg)
+    )
 
     resource_entries = [desc_parent_share, models_dir]
     existing_resource = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
@@ -82,7 +86,7 @@ def generate_launch_description():
 
     desc_parent_share = os.path.dirname(desc_share)
     models_dir = os.path.join(sim_share, 'models')
-    world_file = os.path.join(sim_share, 'worlds', 'warehouse.sdf')
+    worlds_dir = os.path.join(sim_share, 'worlds')
 
     xacro_file = PathJoinSubstitution(
         [FindPackageShare('grab_description'), 'urdf', 'grab.urdf.xacro']
@@ -232,13 +236,18 @@ def generate_launch_description():
             default_value='false',
             description='Include optional IMU link and Gazebo IMU sensor.',
         ),
+        DeclareLaunchArgument(
+            'world',
+            default_value='warehouse.sdf',
+            description='SDF world filename inside worlds/ or an absolute path.',
+        ),
         DeclareLaunchArgument('x', default_value='0.0', description='Initial X position (m).'),
         DeclareLaunchArgument('y', default_value='0.0', description='Initial Y position (m).'),
         DeclareLaunchArgument('z', default_value='0.02', description='Initial Z position (m).'),
         DeclareLaunchArgument('yaw', default_value='0.0', description='Initial yaw (rad).'),
         OpaqueFunction(
             function=_launch_gazebo,
-            args=[world_file, models_dir, desc_parent_share],
+            args=[worlds_dir, models_dir, desc_parent_share],
         ),
         robot_state_publisher,
         bridge,

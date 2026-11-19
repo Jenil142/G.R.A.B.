@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <material name="sb_chassis_gray">
+    <color rgba="0.28 0.30 0.34 1.0"/>
+  </material>
+  <material name="sb_deck_dark">
+    <color rgba="0.18 0.20 0.23 1.0"/>
+  </material>
+  <material name="sb_battery_blue">
+    <color rgba="0.12 0.36 0.68 1.0"/>
+  </material>
+  <material name="sb_wheel_dark">
+    <color rgba="0.11 0.11 0.12 1.0"/>
+  </material>
+  <material name="sb_metal_silver">
+    <color rgba="0.78 0.80 0.84 1.0"/>
+  </material>
+  <material name="sb_caster_orange">
+    <color rgba="0.92 0.42 0.08 1.0"/>
+  </material>
+  <material name="sb_lidar_dark">
+    <color rgba="0.12 0.13 0.15 1.0"/>
+  </material>
+  <material name="sb_optic_blue">
+    <color rgba="0.16 0.56 0.86 1.0"/>
+  </material>
+  <material name="sb_rack_green">
+    <color rgba="0.14 0.52 0.46 1.0"/>
+  </material>
+  <material name="sb_lip_accent">
+    <color rgba="0.88 0.68 0.12 1.0"/>
+  </material>
+  <material name="sb_carriage_blue">
+    <color rgba="0.16 0.46 0.78 1.0"/>
+  </material>
+  <material name="sb_suction_red">
+    <color rgba="0.82 0.16 0.16 1.0"/>
+  </material>
+  <material name="sb_carton_brown">
+    <color rgba="0.72 0.53 0.32 0.92"/>
+  </material>
+</robot>
