@@ -21,9 +21,15 @@
 """Tests for grab_navigation SLAM, Nav2, warehouse map, launch, and RViz assets."""
 
 import ast
+import importlib.util
 import os
 
 from ament_index_python.packages import get_package_share_directory
+from launch import LaunchContext
+from launch.actions import DeclareLaunchArgument, TimerAction
+from launch_ros.actions import Node
+from launch_ros.descriptions import ParameterFile
+from nav2_common.launch import RewrittenYaml
 import yaml
 
 
@@ -87,7 +93,7 @@ def test_nav2_params_yaml() -> None:
     assert amcl['odom_frame_id'] == 'odom'
     assert amcl['global_frame_id'] == 'map'
     assert amcl['set_initial_pose'] is True
-    assert amcl['initial_pose']['x'] == -4.5
+    assert amcl['initial_pose']['x'] == 0.0
     assert amcl['initial_pose']['y'] == 0.0
     assert amcl['initial_pose']['yaw'] == 0.0
 
@@ -115,6 +121,9 @@ def test_nav2_params_yaml() -> None:
     ps = data['planner_server']['ros__parameters']
     assert ps['GridBased']['plugin'] == 'nav2_navfn_planner::NavfnPlanner'
     assert ps['GridBased']['allow_unknown'] is True
+    assert ps['GridBased']['use_astar'] is True
+    assert ps['GridBased']['max_cycles_factor'] >= 8
+    assert abs(ps['GridBased']['tolerance'] - 0.35) < 1e-6
 
     local_cm = data['local_costmap']['local_costmap']['ros__parameters']
     global_cm = data['global_costmap']['global_costmap']['ros__parameters']
@@ -122,6 +131,8 @@ def test_nav2_params_yaml() -> None:
     assert global_cm['robot_base_frame'] == 'base_footprint'
     assert local_cm['footprint'] == EXPECTED_FOOTPRINT
     assert global_cm['footprint'] == EXPECTED_FOOTPRINT
+    assert 'filters' not in local_cm or not local_cm.get('filters')
+    assert global_cm['keepout_filter']['enabled'] is True
     assert abs(local_cm['inflation_layer']['inflation_radius'] - 0.35) < 1e-6
     assert abs(global_cm['inflation_layer']['inflation_radius'] - 0.35) < 1e-6
     assert global_cm['rolling_window'] is False
@@ -186,6 +197,10 @@ def test_warehouse_map_and_launch_files() -> None:
     with open(os.path.join(pkg_share, 'rviz', 'nav2.rviz'), 'r') as f:
         rviz_cfg = yaml.safe_load(f)
     assert rviz_cfg['Visualization Manager']['Global Options']['Fixed Frame'] == 'map'
+    displays = {d['Name']: d for d in rviz_cfg['Visualization Manager']['Displays']}
+    assert 'Keepout Mask' in displays
+    assert displays['Keepout Mask']['Topic']['Value'] == '/keepout_filter_mask'
+    assert displays['Keepout Mask']['Topic']['Durability Policy'] == 'Transient Local'
 
     for launch_name in ['mapping.launch.py', 'navigation.launch.py', 'slam_navigation.launch.py']:
         launch_path = os.path.join(pkg_share, 'launch', launch_name)
@@ -216,19 +231,22 @@ def _mask_pixel(mask_meta: dict, width: int, height: int, payload: bytes,
 
 
 def test_keepout_filter_params() -> None:
-    """Verify KeepoutFilter is wired into both costmaps with its mask and info servers."""
+    """Verify KeepoutFilter is wired into global_costmap with its mask and info servers."""
     pkg_share = get_package_share_directory('grab_navigation')
     with open(os.path.join(pkg_share, 'config', 'nav2_params.yaml'), 'r') as f:
         data = yaml.safe_load(f)
 
     local_cm = data['local_costmap']['local_costmap']['ros__parameters']
     global_cm = data['global_costmap']['global_costmap']['ros__parameters']
-    for cm in (local_cm, global_cm):
-        assert cm['filters'] == ['keepout_filter']
-        assert cm['keepout_filter']['plugin'] == 'nav2_costmap_2d::KeepoutFilter'
-        assert cm['keepout_filter']['filter_info_topic'] == 'keepout_costmap_filter_info'
-        assert cm['keepout_filter']['override_lethal_cost'] is True
-        assert cm['footprint'] == EXPECTED_FOOTPRINT
+    assert 'filters' not in local_cm or not local_cm.get('filters')
+    assert 'keepout_filter' not in local_cm
+    assert local_cm['footprint'] == EXPECTED_FOOTPRINT
+
+    assert global_cm['filters'] == ['keepout_filter']
+    assert global_cm['keepout_filter']['plugin'] == 'nav2_costmap_2d::KeepoutFilter'
+    assert global_cm['keepout_filter']['filter_info_topic'] == 'keepout_costmap_filter_info'
+    assert global_cm['keepout_filter']['override_lethal_cost'] is True
+    assert global_cm['footprint'] == EXPECTED_FOOTPRINT
 
     mask_server = data['keepout_filter_mask_server']['ros__parameters']
     assert mask_server['topic_name'] == 'keepout_filter_mask'
@@ -276,11 +294,20 @@ def test_keepout_mask_known_cells() -> None:
 
     assert at(-1.8, 1.2) == 0, 'rack_c_north_w center'
     assert at(1.8, -1.2) == 0, 'rack_c_south_e center'
-    assert at(-1.8, 1.2 - 0.225 - 0.08) == 0, 'inside 0.10 m rack inflation'
+    assert at(-1.8, 1.2 - 0.225 - 0.18) == 0, 'inside 0.20 m rack inflation'
+    assert at(-1.8, -1.475) == 0, 'back-to-back rack gap merged into keepout'
     assert at(5.4, 1.6) == 0, 'staging_pallet_2'
     assert at(5.2, -3.2) == 0, 'safety_cone_1'
     assert at(-6.25, 0.0) == 0, 'charging_dock'
-    assert at(0.0, 0.0) == 254, 'center aisle centerline'
+    assert at(-1.8, 0.425) == 254, 'rack_c_north_w dock_pose'
+    assert at(-1.8, 0.736) == 254, 'rack_c_north_w final grasp standoff'
+    assert at(-1.8, 2.925) == 254, 'north aisle centerline'
+    assert at(1.8, 2.925) == 254, 'north aisle east centerline'
+    assert at(-1.8, -2.925) == 254, 'south aisle centerline'
+    assert at(1.8, -2.925) == 254, 'south aisle east centerline'
+    assert at(0.0, 0.0) == 254, 'center cross-aisle origin'
+    assert at(0.0, 1.5) == 254, 'center cross-aisle north'
+    assert at(0.0, -1.5) == 254, 'center cross-aisle south'
     assert at(-4.5, 0.0) == 254, 'robot spawn and home zone'
     assert at(4.8, 0.0) == 254, 'dispatch zone'
     assert at(-1.8, 0.0) == 254, 'center aisle between racks'
@@ -315,3 +342,125 @@ def test_navigation_launch_keepout_defaults() -> None:
     assert 'costmap_filter_info_server' in string_literals
     assert 'lifecycle_manager_costmap_filters' in string_literals
     assert 'rack_aligner_node' in string_literals
+
+
+def _eval_launch_rewritten_yaml(launch_path: str, overrides: dict) -> tuple:
+    """Load a launch file, evaluate its RewrittenYaml, and return (data, nodes)."""
+    spec = importlib.util.spec_from_file_location('_grab_nav_launch_test', launch_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ld = mod.generate_launch_description()
+
+    context = LaunchContext()
+    context.launch_configurations.update(overrides)
+    rewritten = None
+    nodes = {}
+    for entity in ld.entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            entity.execute(context)
+        elif isinstance(entity, Node):
+            params = getattr(entity, '_Node__parameters', None) or []
+            node_name = getattr(entity, '_Node__node_name', None)
+            if isinstance(node_name, str) and node_name:
+                nodes[node_name] = params
+            elif node_name:
+                nodes[''.join(sub.perform(context) for sub in node_name)] = params
+            if rewritten is None:
+                for param in params:
+                    if isinstance(param, ParameterFile):
+                        for sub in param.param_file:
+                            if isinstance(sub, RewrittenYaml):
+                                rewritten = sub
+                                break
+
+    assert rewritten is not None, f'No RewrittenYaml found in {launch_path}'
+    out_path = rewritten.perform(context)
+    try:
+        with open(out_path, 'r') as f:
+            return yaml.safe_load(f), nodes
+    finally:
+        if os.path.exists(out_path):
+            os.unlink(out_path)
+
+
+def test_rewritten_yaml_overrides() -> None:
+    """Verify RewrittenYaml writes typed absolute overrides for navigation and SLAM launches."""
+    pkg_share = get_package_share_directory('grab_navigation')
+    nav_launch = os.path.join(pkg_share, 'launch', 'navigation.launch.py')
+    slam_launch = os.path.join(pkg_share, 'launch', 'slam_navigation.launch.py')
+    expected_map = os.path.join(pkg_share, 'maps', 'slam_generated_map.yaml')
+    expected_mask = os.path.join(pkg_share, 'maps', 'slam_generated_map_keepout.yaml')
+    legacy_map = os.path.join(pkg_share, 'maps', 'warehouse_playground_map.yaml')
+
+    default_data, nav_nodes = _eval_launch_rewritten_yaml(nav_launch, {})
+    for node_name in ('map_server', 'amcl', 'keepout_filter_mask_server'):
+        assert len(nav_nodes[node_name]) == 1
+        assert isinstance(nav_nodes[node_name][0], ParameterFile)
+
+    amcl_pose = default_data['amcl']['ros__parameters']['initial_pose']
+    assert isinstance(amcl_pose['x'], float) and amcl_pose['x'] == 0.0
+    assert isinstance(amcl_pose['y'], float) and amcl_pose['y'] == 0.0
+    assert isinstance(amcl_pose['yaw'], float) and amcl_pose['yaw'] == 0.0
+
+    map_yaml = default_data['map_server']['ros__parameters']['yaml_filename']
+    mask_yaml = default_data['keepout_filter_mask_server']['ros__parameters']['yaml_filename']
+    assert isinstance(map_yaml, str) and map_yaml == expected_map
+    assert isinstance(mask_yaml, str) and mask_yaml == expected_mask
+
+    global_en = (
+        default_data['global_costmap']['global_costmap']['ros__parameters']
+        ['keepout_filter']['enabled']
+    )
+    assert isinstance(global_en, bool) and global_en is True
+
+    legacy_data, _ = _eval_launch_rewritten_yaml(
+        nav_launch,
+        {
+            'map': legacy_map,
+            'initial_pose_x': '-4.5',
+            'initial_pose_y': '0.25',
+            'initial_pose_yaw': '1.57',
+            'use_keepout': 'false',
+        },
+    )
+    legacy_pose = legacy_data['amcl']['ros__parameters']['initial_pose']
+    assert isinstance(legacy_pose['x'], float) and legacy_pose['x'] == -4.5
+    assert isinstance(legacy_pose['y'], float) and legacy_pose['y'] == 0.25
+    assert isinstance(legacy_pose['yaw'], float) and abs(legacy_pose['yaw'] - 1.57) < 1e-6
+    legacy_map_yaml = legacy_data['map_server']['ros__parameters']['yaml_filename']
+    assert isinstance(legacy_map_yaml, str) and legacy_map_yaml == legacy_map
+    legacy_global_en = (
+        legacy_data['global_costmap']['global_costmap']['ros__parameters']
+        ['keepout_filter']['enabled']
+    )
+    assert isinstance(legacy_global_en, bool) and legacy_global_en is False
+
+    slam_data, _ = _eval_launch_rewritten_yaml(slam_launch, {})
+    slam_global_en = (
+        slam_data['global_costmap']['global_costmap']['ros__parameters']
+        ['keepout_filter']['enabled']
+    )
+    assert isinstance(slam_global_en, bool) and slam_global_en is False
+
+
+def test_navigation_launch_staggered_lifecycle_managers() -> None:
+    """Verify lifecycle managers start in staggered TimerActions after managed nodes."""
+    pkg_share = get_package_share_directory('grab_navigation')
+    launch_path = os.path.join(pkg_share, 'launch', 'navigation.launch.py')
+    spec = importlib.util.spec_from_file_location('_grab_nav_stagger_test', launch_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ld = mod.generate_launch_description()
+
+    periods = {}
+    for entity in ld.entities:
+        if isinstance(entity, TimerAction):
+            for action in entity.actions:
+                if isinstance(action, Node):
+                    name = getattr(action, '_Node__node_name', None)
+                    if isinstance(name, str):
+                        periods[name] = entity.period
+
+    assert periods['lifecycle_manager_localization'] > 0.0
+    assert periods['lifecycle_manager_costmap_filters'] > periods['lifecycle_manager_localization']
+    assert periods['lifecycle_manager_navigation'] > periods['lifecycle_manager_costmap_filters']

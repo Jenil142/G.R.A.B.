@@ -44,8 +44,8 @@ import yaml
 KEEPOUT_PIXEL = 0
 FREE_PIXEL = 254
 
-RACK_INFLATION_M = 0.10
-PROP_INFLATION_M = 0.10
+RACK_INFLATION_M = 0.20
+PROP_INFLATION_M = 0.20
 
 # World-frame props that are not in the manifest: (name, cx, cy, size_x, size_y).
 # Mirrors grab_simulation/scripts/generate_warehouse_playground.py.

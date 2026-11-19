@@ -87,7 +87,10 @@ def generate_launch_description():
         RewrittenYaml(
             source_file=params_file,
             root_key='',
-            param_rewrites={'autostart': autostart},
+            param_rewrites={
+                'autostart': autostart,
+                'global_costmap.global_costmap.ros__parameters.keepout_filter.enabled': 'false',
+            },
             convert_types=True,
         ),
         allow_substs=True,

@@ -84,10 +84,11 @@ enum class SaveSubstate
 struct ExplorerConfig
 {
   int min_frontier_size{6};
-  int obstacle_clearance_cells{5};
-  int min_explored_cells{200};
+  int obstacle_clearance_cells{3};
+  int min_explored_cells{400};
   int initial_scan_min_free_cells{2500};
-  int consecutive_empty_checks{3};
+  int consecutive_empty_checks{4};
+  int max_blacklist_clears{1};
   double goal_timeout_sec{25.0};
   double blacklist_radius_m{0.50};
   double max_exploration_sec{600.0};
@@ -385,15 +386,16 @@ public:
   : Node("frontier_explorer", options)
   {
     cfg_.min_frontier_size = declare_parameter<int>("min_frontier_size", 6);
-    cfg_.obstacle_clearance_cells = declare_parameter<int>("obstacle_clearance_cells", 5);
+    cfg_.obstacle_clearance_cells = declare_parameter<int>("obstacle_clearance_cells", 3);
     cfg_.goal_timeout_sec = declare_parameter<double>("goal_timeout_sec", 25.0);
     cfg_.blacklist_radius_m = declare_parameter<double>("blacklist_radius_m", 0.50);
     cfg_.save_map_path = declare_parameter<std::string>("save_map_path", "");
     cfg_.max_exploration_sec = declare_parameter<double>("max_exploration_sec", 600.0);
-    cfg_.min_explored_cells = declare_parameter<int>("min_explored_cells", 200);
+    cfg_.min_explored_cells = declare_parameter<int>("min_explored_cells", 400);
     cfg_.initial_scan_min_free_cells =
       declare_parameter<int>("initial_scan_min_free_cells", 2500);
-    cfg_.consecutive_empty_checks = declare_parameter<int>("consecutive_empty_checks", 3);
+    cfg_.consecutive_empty_checks = declare_parameter<int>("consecutive_empty_checks", 4);
+    cfg_.max_blacklist_clears = declare_parameter<int>("max_blacklist_clears", 1);
     cfg_.map_frame = declare_parameter<std::string>("map_frame", "map");
     cfg_.base_frame = declare_parameter<std::string>("base_frame", "base_footprint");
     cfg_.map_topic = declare_parameter<std::string>("map_topic", "/map");
@@ -628,6 +630,20 @@ private:
     const auto candidates = detect_frontiers(*latest_map_, *pose, cfg_, blacklist_);
 
     if (candidates.empty()) {
+      if (!blacklist_.empty() && blacklist_clears_ < cfg_.max_blacklist_clears) {
+        ++blacklist_clears_;
+        empty_checks_ = 0;
+        RCLCPP_INFO(
+          get_logger(),
+          "No frontiers found with blacklist (%zu entries). Clearing (%d/%d) to retry.",
+          blacklist_.size(),
+          blacklist_clears_,
+          cfg_.max_blacklist_clears);
+        blacklist_.clear();
+        settle_until_ = current_time + rclcpp::Duration::from_seconds(1.0);
+        return;
+      }
+
       ++empty_checks_;
       settle_until_ = current_time + rclcpp::Duration::from_seconds(1.0);
       RCLCPP_INFO(
@@ -637,14 +653,32 @@ private:
         cfg_.consecutive_empty_checks,
         free_cells,
         blacklist_.size());
-      if (empty_checks_ >= cfg_.consecutive_empty_checks &&
-        free_cells >= cfg_.min_explored_cells)
-      {
-        RCLCPP_INFO(
-          get_logger(),
-          "Exploration complete with %d mapped free cells. Starting map save.",
-          free_cells);
-        begin_map_save();
+      if (empty_checks_ >= cfg_.consecutive_empty_checks) {
+        if (free_cells >= cfg_.min_explored_cells) {
+          RCLCPP_INFO(
+            get_logger(),
+            "Exploration complete with %d mapped free cells. Starting map save.",
+            free_cells);
+          begin_map_save();
+        } else if (recovery_spins_ < 1) {
+          ++recovery_spins_;
+          empty_checks_ = 0;
+          RCLCPP_INFO(
+            get_logger(),
+            "Frontiers empty with %d free cells (need %d). Running recovery scan.",
+            free_cells,
+            cfg_.min_explored_cells);
+          state_ = ExplorerState::kInitialScan;
+          spin_start_time_ = current_time;
+          spin_prev_yaw_ = pose->yaw;
+          spin_accumulated_yaw_ = 0.0;
+        } else {
+          RCLCPP_WARN(
+            get_logger(),
+            "Frontiers exhausted with %d free cells after recovery scan. Starting map save.",
+            free_cells);
+          begin_map_save();
+        }
       }
       return;
     }
@@ -661,7 +695,7 @@ private:
   {
     NavigateToPose::Goal goal_msg;
     goal_msg.pose.header.frame_id = cfg_.map_frame;
-    goal_msg.pose.header.stamp = current_time;
+    goal_msg.pose.header.stamp = rclcpp::Time(0, 0, RCL_ROS_TIME);
     goal_msg.pose.pose.position.x = target.target_x;
     goal_msg.pose.pose.position.y = target.target_y;
     goal_msg.pose.pose.position.z = 0.0;
@@ -925,6 +959,8 @@ private:
   double spin_prev_yaw_{0.0};
   double spin_accumulated_yaw_{0.0};
   int empty_checks_{0};
+  int blacklist_clears_{0};
+  int recovery_spins_{0};
 
   FrontierCandidate active_target_;
   GoalHandleNav::SharedPtr active_goal_handle_;

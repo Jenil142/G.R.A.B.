@@ -28,7 +28,7 @@ from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, TimerA
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, SetParameter
-from launch_ros.descriptions import ParameterFile, ParameterValue
+from launch_ros.descriptions import ParameterFile
 from nav2_common.launch import RewrittenYaml
 
 
@@ -75,9 +75,17 @@ def generate_launch_description():
             root_key='',
             param_rewrites={
                 'autostart': autostart,
-                'yaml_filename': map_yaml_file,
+                'map_server.ros__parameters.yaml_filename': map_yaml_file,
+                'keepout_filter_mask_server.ros__parameters.yaml_filename': (
+                    keepout_mask_yaml_file
+                ),
+                'amcl.ros__parameters.initial_pose.x': initial_pose_x,
+                'amcl.ros__parameters.initial_pose.y': initial_pose_y,
+                'amcl.ros__parameters.initial_pose.yaw': initial_pose_yaw,
+                'global_costmap.global_costmap.ros__parameters.keepout_filter.enabled': (
+                    use_keepout
+                ),
             },
-            value_rewrites={'KEEPOUT_FILTER_ENABLED': use_keepout},
             convert_types=True,
         ),
         allow_substs=True,
@@ -92,7 +100,7 @@ def generate_launch_description():
         executable='map_server',
         name='map_server',
         output='screen',
-        parameters=[configured_params, {'yaml_filename': map_yaml_file}],
+        parameters=[configured_params],
         arguments=['--ros-args', '--log-level', log_level],
         remappings=remappings,
     )
@@ -102,14 +110,7 @@ def generate_launch_description():
         executable='amcl',
         name='amcl',
         output='screen',
-        parameters=[
-            configured_params,
-            {
-                'initial_pose.x': ParameterValue(initial_pose_x, value_type=float),
-                'initial_pose.y': ParameterValue(initial_pose_y, value_type=float),
-                'initial_pose.yaw': ParameterValue(initial_pose_yaw, value_type=float),
-            },
-        ],
+        parameters=[configured_params],
         arguments=['--ros-args', '--log-level', log_level],
         remappings=remappings,
     )
@@ -129,12 +130,17 @@ def generate_launch_description():
         ],
     )
 
+    lifecycle_manager_localization_delayed = TimerAction(
+        period=2.0,
+        actions=[lifecycle_manager_localization],
+    )
+
     keepout_mask_server_node = Node(
         package='nav2_map_server',
         executable='map_server',
         name='keepout_filter_mask_server',
         output='screen',
-        parameters=[configured_params, {'yaml_filename': keepout_mask_yaml_file}],
+        parameters=[configured_params],
         arguments=['--ros-args', '--log-level', log_level],
         remappings=remappings,
         condition=IfCondition(use_keepout),
@@ -164,6 +170,12 @@ def generate_launch_description():
                 'node_names': costmap_filter_nodes,
             },
         ],
+        condition=IfCondition(use_keepout),
+    )
+
+    lifecycle_manager_costmap_filters_delayed = TimerAction(
+        period=3.0,
+        actions=[lifecycle_manager_costmap_filters],
         condition=IfCondition(use_keepout),
     )
 
@@ -263,7 +275,7 @@ def generate_launch_description():
     )
 
     lifecycle_manager_navigation_delayed = TimerAction(
-        period=3.0,
+        period=5.0,
         actions=[lifecycle_manager_navigation],
     )
 
@@ -354,10 +366,10 @@ def generate_launch_description():
         SetParameter('use_sim_time', use_sim_time),
         map_server_node,
         amcl_node,
-        lifecycle_manager_localization,
+        lifecycle_manager_localization_delayed,
         keepout_mask_server_node,
         keepout_filter_info_node,
-        lifecycle_manager_costmap_filters,
+        lifecycle_manager_costmap_filters_delayed,
         controller_server_node,
         smoother_server_node,
         planner_server_node,
