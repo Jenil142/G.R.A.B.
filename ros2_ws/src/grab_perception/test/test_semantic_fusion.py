@@ -179,3 +179,33 @@ def test_semantic_grid_export_matches_slam_map(tmp_path) -> None:
     # (0.5, 0.25) -> col=30, row=40-1-25=14 must be keepout (0); noise (0, 0) stays free (254).
     assert arr[14, 30] == KEEPOUT_PIXEL
     assert arr[19, 20] == FREE_PIXEL
+
+
+def test_debug_overlay_and_markers():
+    """Debug image overlay and 3D MarkerArray must render without attribute errors."""
+    from builtin_interfaces.msg import Time
+    from grab_perception.semantic_keepout_mapper_node import (
+        _draw_debug_overlay,
+        _make_keepout_markers,
+    )
+
+    bgr = np.zeros((480, 640, 3), dtype=np.uint8)
+    dets = [
+        VisualDetection('rack', 100, 120, 260, 340, 0.85),
+        VisualDetection('pallet', 400, 320, 520, 400, 0.75),
+    ]
+    t_cam_from_laser = np.array([
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+    scan_xy = np.array([[2.0, 0.0], [2.0, 0.3]], dtype=np.float64)
+    intrinsics = CameraIntrinsics(530.0, 530.0, 320.0, 240.0, 640, 480)
+    out = _draw_debug_overlay(bgr, dets, intrinsics, t_cam_from_laser, scan_xy, 5, 2, 42)
+    assert out.shape == bgr.shape
+    assert np.any(out > 0)
+
+    markers = _make_keepout_markers([(1.0, 2.0), (1.1, 2.0)], 'map', Time())
+    assert len(markers.markers) == 1
+    assert len(markers.markers[0].points) == 2

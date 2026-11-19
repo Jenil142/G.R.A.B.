@@ -25,6 +25,7 @@ import os
 import struct
 
 import cv2
+from geometry_msgs.msg import Point
 from grab_perception.semantic_fusion import (
     CameraIntrinsics,
     fuse_rack_with_lidar,
@@ -39,6 +40,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image as RosImage, LaserScan, PointCloud2, PointField
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
+from visualization_msgs.msg import Marker, MarkerArray
 
 
 def _quat_to_rot(qx: float, qy: float, qz: float, qw: float) -> np.ndarray:
@@ -83,6 +85,95 @@ def _scan_to_xy(msg: LaserScan) -> np.ndarray:
     r = ranges[valid]
     a = angles[valid]
     return np.column_stack([r * np.cos(a), r * np.sin(a)])
+
+
+def _bgr_to_image(bgr: np.ndarray, frame_id: str, stamp) -> RosImage:
+    """Encode an OpenCV BGR uint8 image as a ROS sensor_msgs/Image."""
+    msg = RosImage()
+    msg.header.frame_id = frame_id
+    msg.header.stamp = stamp
+    msg.height = int(bgr.shape[0])
+    msg.width = int(bgr.shape[1])
+    msg.encoding = 'bgr8'
+    msg.is_bigendian = False
+    msg.step = int(bgr.shape[1] * 3)
+    msg.data = bgr.tobytes()
+    return msg
+
+
+def _make_keepout_markers(
+    points_xy: list[tuple[float, float]], frame_id: str, stamp
+) -> MarkerArray:
+    """Build a 3D CUBE_LIST MarkerArray of confirmed semantic keepout blocks."""
+    arr = MarkerArray()
+    marker = Marker()
+    marker.header.frame_id = frame_id
+    marker.header.stamp = stamp
+    marker.ns = 'semantic_keepout'
+    marker.id = 0
+    marker.type = Marker.CUBE_LIST
+    marker.action = Marker.ADD
+    marker.scale.x = 0.055
+    marker.scale.y = 0.055
+    marker.scale.z = 0.45
+    marker.color.r = 1.0
+    marker.color.g = 0.25
+    marker.color.b = 0.05
+    marker.color.a = 0.75
+    marker.points = [Point(x=float(x), y=float(y), z=0.225) for x, y in points_xy]
+    arr.markers.append(marker)
+    return arr
+
+
+def _draw_debug_overlay(
+    bgr: np.ndarray,
+    detections,
+    intrinsics: CameraIntrinsics,
+    t_cam_from_laser: np.ndarray,
+    scan_xy: np.ndarray,
+    lidar_rack_obs: int,
+    ground_obs: int,
+    confirmed_pts: int,
+) -> np.ndarray:
+    """Annotate camera image with rack/pallet boxes, projected LiDAR dots, and status HUD."""
+    vis = bgr.copy()
+    if scan_xy.shape[0] > 0:
+        n_pts = scan_xy.shape[0]
+        pts_l = np.hstack([scan_xy, np.zeros((n_pts, 1)), np.ones((n_pts, 1))])
+        pts_c = (t_cam_from_laser @ pts_l.T).T
+        in_front = pts_c[:, 2] > 0.20
+        pts_c = pts_c[in_front]
+        if pts_c.shape[0] > 0:
+            u = intrinsics.fx * (pts_c[:, 0] / pts_c[:, 2]) + intrinsics.cx
+            v = intrinsics.fy * (pts_c[:, 1] / pts_c[:, 2]) + intrinsics.cy
+            for ui, vi in zip(u, v):
+                iu, iv = int(round(ui)), int(round(vi))
+                if 0 <= iu < intrinsics.width and 0 <= iv < intrinsics.height:
+                    cv2.circle(vis, (iu, iv), 2, (255, 255, 0), -1)
+
+    for det in detections:
+        if det.label == 'rack':
+            color = (0, 140, 255)
+            tag = f'RACK {det.confidence:.2f} [CAM+LiDAR]'
+        elif det.label == 'pallet':
+            color = (0, 220, 0)
+            tag = f'PALLET {det.confidence:.2f} [CAM]'
+        else:
+            color = (0, 230, 255)
+            tag = f'{det.label.upper()} {det.confidence:.2f}'
+        x1, y1, x2, y2 = det.u_min, det.v_min, det.u_max, det.v_max
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
+        cv2.putText(
+            vis, tag, (x1, max(28, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.50, color, 2
+        )
+
+    cv2.rectangle(vis, (0, 0), (vis.shape[1], 24), (20, 20, 20), -1)
+    hud = (
+        f'GRAB MAPPING | Racks(Cam+LiDAR): {lidar_rack_obs} '
+        f'| Pallets(Cam): {ground_obs} | Keepout pts: {confirmed_pts}'
+    )
+    cv2.putText(vis, hud, (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+    return vis
 
 
 def _make_pointcloud2(points_xy: list[tuple[float, float]], frame_id: str, stamp) -> PointCloud2:
@@ -141,6 +232,8 @@ class SemanticKeepoutMapperNode(Node):
         self.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos)
 
         self.pc_pub = self.create_publisher(PointCloud2, '/semantic_obstacles', 10)
+        self.debug_img_pub = self.create_publisher(RosImage, '/semantic_mapper/debug_image', 5)
+        self.marker_pub = self.create_publisher(MarkerArray, '/semantic_mapper/markers', 5)
         self.create_service(Trigger, '/grab/export_keepout_mask', self._on_export)
 
         self.create_timer(1.0 / max(0.5, self.process_hz), self._process_tick)
@@ -229,12 +322,27 @@ class SemanticKeepoutMapperNode(Node):
             if obs is not None:
                 self.grid.add_observation(obs)
 
+        if self.debug_img_pub.get_subscription_count() > 0:
+            vis = _draw_debug_overlay(
+                bgr,
+                detections,
+                self.intrinsics,
+                t_cam_from_laser,
+                scan_xy,
+                self.grid.lidar_rack_obs,
+                self.grid.ground_obs,
+                len(self.grid.confirmed_points(min_hits=self.min_hits)),
+            )
+            self.debug_img_pub.publish(_bgr_to_image(vis, cam_frame, img_msg.header.stamp))
+
         self.frames_processed += 1
 
     def _publish_obstacles(self) -> None:
+        stamp = self.get_clock().now().to_msg()
         pts = self.grid.confirmed_points(min_hits=self.min_hits)
-        msg = _make_pointcloud2(pts, self.map_frame, self.get_clock().now().to_msg())
+        msg = _make_pointcloud2(pts, self.map_frame, stamp)
         self.pc_pub.publish(msg)
+        self.marker_pub.publish(_make_keepout_markers(pts, self.map_frame, stamp))
 
     def _on_export(
         self, _request: Trigger.Request, response: Trigger.Response
