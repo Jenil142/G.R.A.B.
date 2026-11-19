@@ -57,3 +57,28 @@ saved SLAM map, the offset is correct to about 1 cm with zero rotation.
 This applies to real warehouses too. Any obstacle that the scan plane cannot see
 (overhanging shelves, low pallets, forklift tines, floor cables) needs a mask region
 drawn from the facility layout, or a 3D sensor, because the 2D LiDAR will not report it.
+
+## 5. Two-Mode Warehouse Operations: Mapping vs. Navigation
+
+Status: IMPLEMENTING in simulation (`grab_perception` + `slam_navigation.launch.py`).
+
+To handle unknown or changing warehouses with the frozen BOM (single horizontal
+RPLIDAR A1 at Z = 0.234 m + IMX219 monocular camera on `lift_carriage_link`),
+operations split into two modes:
+
+1. **Mapping Mode (optional daily morning run, `slam_navigation.launch.py`).**
+   - Runs SLAM Toolbox, Nav2, `frontier_explorer_node`, and `semantic_keepout_mapper_node`
+     (`grab_perception`).
+   - `semantic_keepout_mapper_node` fuses IMX219 detections with `/scan` leg ranges
+     (for open-bottom racks) and monocular ground-plane projection (for low pallets
+     and cones), publishing live `/semantic_obstacles` (`PointCloud2`) into Nav2's
+     `obstacle_layer` so the robot avoids shelves and pallets while mapping.
+   - At mapping completion, SLAM saves `slam_generated_map.{pgm,yaml}` and
+     `/grab/export_keepout_mask` rasterizes `slam_generated_map_keepout.{pgm,yaml}`
+     on the exact same grid. New maps are validated in staging before replacing the
+     active map pair.
+2. **Navigation Mode (all-day production, `navigation.launch.py`).**
+   - Static warehouses skip Mapping Mode and load the stored active map + keepout
+     mask directly into AMCL and Nav2 `KeepoutFilter`, keeping Raspberry Pi 4 CPU
+     free of continuous navigation vision inference.
+

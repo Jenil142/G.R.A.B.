@@ -1,0 +1,181 @@
+# Copyright 2026 Jenil Bhanderi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+# THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+
+"""Unit tests for camera + LiDAR semantic obstacle fusion and keepout export."""
+
+import os
+
+import cv2
+from grab_perception.semantic_fusion import (
+    CameraIntrinsics,
+    FREE_PIXEL,
+    fuse_rack_with_lidar,
+    KEEPOUT_PIXEL,
+    project_ground_bbox_to_map,
+    SemanticObstacleGrid,
+    VisualDetection,
+    WarehouseColorDetector,
+)
+import numpy as np
+from PIL import Image
+import yaml
+
+
+def _default_intrinsics() -> CameraIntrinsics:
+    return CameraIntrinsics(fx=530.47, fy=530.47, cx=320.0, cy=240.0, width=640, height=480)
+
+
+def _optical_from_base() -> np.ndarray:
+    """Return T_base_from_cam for a forward-facing camera at (0.14, 0, 0.30) m."""
+    # Camera optical frame: +Z forward (+X base), +X right (-Y base), +Y down (-Z base).
+    mat = np.eye(4, dtype=np.float64)
+    mat[:3, :3] = np.array([
+        [0.0, 0.0, 1.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+    ], dtype=np.float64)
+    mat[:3, 3] = [0.14, 0.0, 0.30]
+    return mat
+
+
+def test_warehouse_color_detector_separates_rack_and_pallet() -> None:
+    """Verify synthetic rack (blue+orange) and floor pallet (wood) are detected cleanly."""
+    img = np.full((480, 640, 3), (180, 180, 180), dtype=np.uint8)
+    # Industrial rack: blue uprights + orange horizontal beam above horizon.
+    cv2.rectangle(img, (120, 100), (145, 310), (165, 85, 45), -1)
+    cv2.rectangle(img, (320, 100), (345, 310), (165, 85, 45), -1)
+    cv2.rectangle(img, (145, 190), (320, 215), (20, 115, 240), -1)
+    # Wooden pallet strictly below horizon.
+    cv2.rectangle(img, (420, 330), (580, 390), (80, 130, 175), -1)
+
+    detector = WarehouseColorDetector()
+    dets = detector.detect(img)
+    labels = {d.label for d in dets}
+    assert 'rack' in labels
+    assert 'pallet' in labels
+
+
+def test_warehouse_color_detector_ignores_painted_floor_markings() -> None:
+    """Verify blue home-zone borders and yellow aisle stripes below horizon are ignored."""
+    img = np.full((480, 640, 3), (180, 180, 180), dtype=np.uint8)
+    # Blue home-zone floor border below horizon (BGR for RGB 0.14, 0.46, 0.88).
+    cv2.rectangle(img, (80, 290), (560, 340), (224, 117, 36), -1)
+    # Yellow aisle centerline stripe below horizon (BGR for RGB 0.96, 0.80, 0.10).
+    cv2.rectangle(img, (290, 260), (350, 460), (26, 204, 245), -1)
+
+    dets = WarehouseColorDetector().detect(img)
+    assert dets == []
+
+
+def test_fuse_rack_with_lidar_rejects_far_wall_and_extrudes_footprint() -> None:
+    """Verify LiDAR-camera fusion anchors to near rack legs and fills rack interior."""
+    intr = _default_intrinsics()
+    t_base_from_cam = _optical_from_base()
+    t_base_from_laser = np.eye(4, dtype=np.float64)
+    t_base_from_laser[:3, 3] = [0.22, 0.0, 0.23]
+    t_cam_from_laser = np.linalg.inv(t_base_from_cam) @ t_base_from_laser
+    t_map_from_laser = t_base_from_laser.copy()
+
+    # Two rack legs at x=2.0 m (y=-0.4 m and y=+0.4 m) plus a far wall at x=4.5 m.
+    scan_xy = np.array([
+        [1.78, -0.40],
+        [1.78, 0.40],
+        [4.28, 0.00],
+    ], dtype=np.float64)
+    det = VisualDetection('rack', 160, 110, 480, 320, 0.85)
+
+    obs = fuse_rack_with_lidar(
+        det, intr, t_cam_from_laser, t_map_from_laser, scan_xy, nominal_depth_m=0.45
+    )
+    assert obs is not None
+    assert obs.source == 'camera_lidar'
+    xs = [p[0] for p in obs.map_points]
+    ys = [p[1] for p in obs.map_points]
+    assert min(xs) >= 1.95 and max(xs) <= 2.55
+    assert min(ys) <= -0.35 and max(ys) >= 0.35
+
+
+def test_project_ground_bbox_to_map_places_pallet_on_floor() -> None:
+    """Verify monocular ray-plane intersection recovers metric floor coordinates."""
+    intr = _default_intrinsics()
+    t_base_from_cam = _optical_from_base()
+    t_map_from_base = np.eye(4, dtype=np.float64)
+
+    # Pallet front edge at x=2.14 m (z_cam=2.0 m), y in [-0.4, +0.4] m on floor z=0.
+    v_floor = int(round(intr.cy + intr.fy * (0.30 / 2.0)))
+    u_left = int(round(intr.cx - intr.fx * (0.40 / 2.0)))
+    u_right = int(round(intr.cx + intr.fx * (0.40 / 2.0)))
+    det = VisualDetection('pallet', u_left, v_floor - 30, u_right, v_floor, 0.75)
+
+    obs = project_ground_bbox_to_map(
+        det, intr, t_base_from_cam, t_map_from_base, depth_m=0.50
+    )
+    assert obs is not None
+    assert obs.source == 'camera_ground_plane'
+    xs = [p[0] for p in obs.map_points]
+    ys = [p[1] for p in obs.map_points]
+    assert abs(min(xs) - 2.14) < 0.08
+    assert max(xs) > 2.55
+    assert min(ys) <= -0.35 and max(ys) >= 0.35
+
+
+def test_semantic_grid_export_matches_slam_map(tmp_path) -> None:
+    """Verify exported keepout PGM/YAML matches SLAM grid and enforces min_hits."""
+    slam_pgm = tmp_path / 'test_slam.pgm'
+    slam_yaml = tmp_path / 'test_slam.yaml'
+    Image.fromarray(np.full((40, 60), 254, dtype=np.uint8), mode='L').save(slam_pgm)
+    slam_yaml.write_text(
+        'image: test_slam.pgm\n'
+        'mode: trinary\n'
+        'resolution: 0.05\n'
+        'origin: [-1.0, -1.0, 0.0]\n'
+        'negate: 0\n'
+        'occupied_thresh: 0.65\n'
+        'free_thresh: 0.196\n'
+    )
+
+    grid = SemanticObstacleGrid(resolution=0.05)
+    # Single hit noise point should be filtered out by min_hits=2.
+    grid.add_observation(
+        type('Obs', (), {'map_points': ((0.0, 0.0),), 'source': 'camera_ground_plane'})()
+    )
+    # Confirmed rack point at (0.5, 0.25) with 2 hits.
+    for _ in range(2):
+        grid.add_observation(
+            type('Obs', (), {'map_points': ((0.5, 0.25),), 'source': 'camera_lidar'})()
+        )
+    grid.mark_camera_frustum(0.0, 0.0, 0.0)
+    assert len(grid.coverage) > 20
+
+    out_prefix = str(tmp_path / 'test_slam_keepout')
+    pgm_path, yaml_path, cells = grid.export_keepout_mask(
+        str(slam_yaml), out_prefix, inflation_m=0.15, min_hits=2
+    )
+    assert os.path.isfile(pgm_path) and os.path.isfile(yaml_path)
+    assert cells > 0
+
+    meta = yaml.safe_load(open(yaml_path))
+    assert meta['resolution'] == 0.05
+    assert meta['origin'] == [-1.0, -1.0, 0]
+    arr = np.array(Image.open(pgm_path))
+    assert arr.shape == (40, 60)
+    # (0.5, 0.25) -> col=30, row=40-1-25=14 must be keepout (0); noise (0, 0) stays free (254).
+    assert arr[14, 30] == KEEPOUT_PIXEL
+    assert arr[19, 20] == FREE_PIXEL

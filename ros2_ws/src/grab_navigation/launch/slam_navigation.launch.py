@@ -64,6 +64,7 @@ def generate_launch_description():
     params_file = LaunchConfiguration('params_file')
     log_level = LaunchConfiguration('log_level')
     auto_explore = LaunchConfiguration('auto_explore')
+    use_semantic_mapper = LaunchConfiguration('use_semantic_mapper')
     save_map_path = LaunchConfiguration('save_map_path')
     max_exploration_sec = LaunchConfiguration('max_exploration_sec')
     rviz = LaunchConfiguration('rviz')
@@ -242,6 +243,21 @@ def generate_launch_description():
         ],
     )
 
+    semantic_mapper_node = Node(
+        package='grab_perception',
+        executable='semantic_keepout_mapper_node',
+        name='semantic_keepout_mapper',
+        output='screen',
+        parameters=[
+            {
+                'use_sim_time': use_sim_time,
+                'slam_map_yaml': [save_map_path, '.yaml'],
+                'keepout_output_prefix': [save_map_path, '_keepout'],
+            }
+        ],
+        condition=IfCondition(use_semantic_mapper),
+    )
+
     frontier_explorer_node = Node(
         package='grab_navigation',
         executable='frontier_explorer_node',
@@ -312,6 +328,11 @@ def generate_launch_description():
             description='Launch frontier_explorer_node for autonomous SLAM mapping.',
         ),
         DeclareLaunchArgument(
+            'use_semantic_mapper',
+            default_value='true',
+            description='Launch camera + LiDAR semantic obstacle and keepout mapper.',
+        ),
+        DeclareLaunchArgument(
             'save_map_path',
             default_value=default_save_map_path,
             description='Output map path prefix without extension for auto-save.',
@@ -344,6 +365,7 @@ def generate_launch_description():
         velocity_smoother_node,
         collision_monitor_node,
         lifecycle_manager_delayed,
+        semantic_mapper_node,
         frontier_explorer_node,
         rviz2_node,
     ])

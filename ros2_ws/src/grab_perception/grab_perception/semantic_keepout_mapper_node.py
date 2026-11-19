@@ -1,0 +1,280 @@
+# Copyright 2026 Jenil Bhanderi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+# THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+
+"""ROS 2 node fusing IMX219 camera + 2D LiDAR into live semantic obstacles and keepout mask."""
+
+import math
+import os
+import struct
+
+import cv2
+from grab_perception.semantic_fusion import (
+    CameraIntrinsics,
+    fuse_rack_with_lidar,
+    project_ground_bbox_to_map,
+    SemanticObstacleGrid,
+    WarehouseColorDetector,
+)
+import numpy as np
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import CameraInfo, Image as RosImage, LaserScan, PointCloud2, PointField
+from std_srvs.srv import Trigger
+from tf2_ros import Buffer, TransformListener
+
+
+def _quat_to_rot(qx: float, qy: float, qz: float, qw: float) -> np.ndarray:
+    """Convert unit quaternion (x, y, z, w) to a 3x3 rotation matrix."""
+    xx, yy, zz = qx * qx, qy * qy, qz * qz
+    xy, xz, yz = qx * qy, qx * qz, qy * qz
+    wx, wy, wz = qw * qx, qw * qy, qw * qz
+    return np.array([
+        [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)],
+        [2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)],
+        [2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)],
+    ], dtype=np.float64)
+
+
+def _tf_to_matrix(tf_msg) -> np.ndarray:
+    """Convert TransformStamped to a 4x4 homogeneous matrix."""
+    t = tf_msg.transform.translation
+    q = tf_msg.transform.rotation
+    mat = np.eye(4, dtype=np.float64)
+    mat[:3, :3] = _quat_to_rot(q.x, q.y, q.z, q.w)
+    mat[:3, 3] = [t.x, t.y, t.z]
+    return mat
+
+
+def _image_to_bgr(msg: RosImage) -> np.ndarray | None:
+    """Decode rgb8 or bgr8 ROS Image into an OpenCV BGR uint8 array."""
+    if msg.encoding not in ('rgb8', 'bgr8'):
+        return None
+    arr = np.frombuffer(msg.data, dtype=np.uint8).reshape((msg.height, msg.width, 3))
+    if msg.encoding == 'rgb8':
+        return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+    return arr.copy()
+
+
+def _scan_to_xy(msg: LaserScan) -> np.ndarray:
+    """Convert LaserScan polar ranges to (N, 2) finite Cartesian points."""
+    ranges = np.asarray(msg.ranges, dtype=np.float64)
+    angles = msg.angle_min + np.arange(len(ranges), dtype=np.float64) * msg.angle_increment
+    valid = np.isfinite(ranges) & (ranges >= max(0.25, msg.range_min)) & (ranges <= msg.range_max)
+    if not np.any(valid):
+        return np.empty((0, 2), dtype=np.float64)
+    r = ranges[valid]
+    a = angles[valid]
+    return np.column_stack([r * np.cos(a), r * np.sin(a)])
+
+
+def _make_pointcloud2(points_xy: list[tuple[float, float]], frame_id: str, stamp) -> PointCloud2:
+    """Pack (x, y) obstacle centers into a PointCloud2 at Z=0.25 m for Nav2 obstacle_layer."""
+    msg = PointCloud2()
+    msg.header.frame_id = frame_id
+    msg.header.stamp = stamp
+    msg.height = 1
+    msg.width = len(points_xy)
+    msg.fields = [
+        PointField(name='x', offset=0, datatype=PointField.FLOAT32, count=1),
+        PointField(name='y', offset=4, datatype=PointField.FLOAT32, count=1),
+        PointField(name='z', offset=8, datatype=PointField.FLOAT32, count=1),
+    ]
+    msg.is_bigendian = False
+    msg.point_step = 12
+    msg.row_step = 12 * len(points_xy)
+    msg.is_dense = True
+    buf = bytearray(12 * len(points_xy))
+    for idx, (x, y) in enumerate(points_xy):
+        struct.pack_into('<fff', buf, idx * 12, float(x), float(y), 0.25)
+    msg.data = bytes(buf)
+    return msg
+
+
+class SemanticKeepoutMapperNode(Node):
+    """Fuse IMX219 camera + 2D LiDAR to publish /semantic_obstacles and export keepout masks."""
+
+    def __init__(self) -> None:
+        """Initialize subscriptions, publishers, TF buffer, and export service."""
+        super().__init__('semantic_keepout_mapper')
+
+        self.map_frame = self.declare_parameter('map_frame', 'map').value
+        self.base_frame = self.declare_parameter('base_frame', 'base_footprint').value
+        self.process_hz = float(self.declare_parameter('process_hz', 4.0).value)
+        self.min_hits = int(self.declare_parameter('min_hits', 2).value)
+        self.inflation_m = float(self.declare_parameter('inflation_m', 0.20).value)
+        self.slam_map_yaml = str(self.declare_parameter('slam_map_yaml', '').value)
+        self.keepout_output_prefix = str(
+            self.declare_parameter('keepout_output_prefix', '').value
+        )
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.detector = WarehouseColorDetector()
+        self.grid = SemanticObstacleGrid(resolution=0.05)
+
+        self.intrinsics: CameraIntrinsics | None = None
+        self.latest_image: RosImage | None = None
+        self.latest_scan: LaserScan | None = None
+        self.frames_processed = 0
+
+        sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.create_subscription(CameraInfo, '/camera/camera_info', self._on_info, 10)
+        self.create_subscription(RosImage, '/camera/image_raw', self._on_image, sensor_qos)
+        self.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos)
+
+        self.pc_pub = self.create_publisher(PointCloud2, '/semantic_obstacles', 10)
+        self.create_service(Trigger, '/grab/export_keepout_mask', self._on_export)
+
+        self.create_timer(1.0 / max(0.5, self.process_hz), self._process_tick)
+        self.create_timer(0.5, self._publish_obstacles)
+
+        self.get_logger().info(
+            'semantic_keepout_mapper ready (camera + LiDAR fusion -> /semantic_obstacles)'
+        )
+
+    def _on_info(self, msg: CameraInfo) -> None:
+        if self.intrinsics is None and msg.k[0] > 0.0:
+            self.intrinsics = CameraIntrinsics(
+                fx=float(msg.k[0]),
+                fy=float(msg.k[4]),
+                cx=float(msg.k[2]),
+                cy=float(msg.k[5]),
+                width=int(msg.width),
+                height=int(msg.height),
+            )
+
+    def _on_image(self, msg: RosImage) -> None:
+        self.latest_image = msg
+
+    def _on_scan(self, msg: LaserScan) -> None:
+        self.latest_scan = msg
+
+    def _lookup_mat(self, target: str, source: str, stamp=None) -> np.ndarray | None:
+        query_time = rclpy.time.Time.from_msg(stamp) if stamp is not None else rclpy.time.Time()
+        try:
+            tf_msg = self.tf_buffer.lookup_transform(target, source, query_time)
+            return _tf_to_matrix(tf_msg)
+        except Exception:
+            return None
+
+    def _process_tick(self) -> None:
+        if self.intrinsics is None or self.latest_image is None or self.latest_scan is None:
+            return
+
+        img_msg = self.latest_image
+        scan_msg = self.latest_scan
+        img_t = img_msg.header.stamp.sec + img_msg.header.stamp.nanosec * 1e-9
+        scan_t = scan_msg.header.stamp.sec + scan_msg.header.stamp.nanosec * 1e-9
+        if img_t > 0.0 and scan_t > 0.0 and abs(img_t - scan_t) > 0.25:
+            return
+
+        cam_frame = img_msg.header.frame_id or 'camera_optical_frame'
+        laser_frame = scan_msg.header.frame_id or 'laser_frame'
+
+        t_cam_from_laser = self._lookup_mat(cam_frame, laser_frame, img_msg.header.stamp)
+        t_map_from_laser = self._lookup_mat(self.map_frame, laser_frame, scan_msg.header.stamp)
+        t_base_from_cam = self._lookup_mat(self.base_frame, cam_frame, img_msg.header.stamp)
+        t_map_from_base = self._lookup_mat(self.map_frame, self.base_frame, img_msg.header.stamp)
+        if any(m is None for m in (
+            t_cam_from_laser, t_map_from_laser, t_base_from_cam, t_map_from_base
+        )):
+            return
+
+        bgr = _image_to_bgr(img_msg)
+        if bgr is None:
+            return
+
+        t_map_from_cam = t_map_from_base @ t_base_from_cam
+        cam_fwd_map = t_map_from_cam[:3, :3] @ np.array([0.0, 0.0, 1.0])
+        cam_yaw = math.atan2(float(cam_fwd_map[1]), float(cam_fwd_map[0]))
+        self.grid.mark_camera_frustum(
+            float(t_map_from_cam[0, 3]), float(t_map_from_cam[1, 3]), cam_yaw
+        )
+
+        scan_xy = _scan_to_xy(scan_msg)
+        detections = self.detector.detect(bgr)
+        for det in detections:
+            obs = None
+            if det.label == 'rack':
+                obs = fuse_rack_with_lidar(
+                    det, self.intrinsics, t_cam_from_laser, t_map_from_laser, scan_xy
+                )
+            elif det.label == 'pallet':
+                obs = project_ground_bbox_to_map(
+                    det, self.intrinsics, t_base_from_cam, t_map_from_base, depth_m=0.65
+                )
+            elif det.label == 'cone':
+                obs = project_ground_bbox_to_map(
+                    det, self.intrinsics, t_base_from_cam, t_map_from_base, depth_m=0.25
+                )
+
+            if obs is not None:
+                self.grid.add_observation(obs)
+
+        self.frames_processed += 1
+
+    def _publish_obstacles(self) -> None:
+        pts = self.grid.confirmed_points(min_hits=self.min_hits)
+        msg = _make_pointcloud2(pts, self.map_frame, self.get_clock().now().to_msg())
+        self.pc_pub.publish(msg)
+
+    def _on_export(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        slam_yaml = self.slam_map_yaml
+        out_prefix = self.keepout_output_prefix
+        if not slam_yaml or not os.path.isfile(slam_yaml):
+            response.success = False
+            response.message = f'SLAM map yaml not found: {slam_yaml}'
+            return response
+        if not out_prefix:
+            out_prefix = os.path.splitext(slam_yaml)[0] + '_keepout'
+
+        try:
+            pgm_path, yaml_path, cells = self.grid.export_keepout_mask(
+                slam_yaml, out_prefix, inflation_m=self.inflation_m, min_hits=self.min_hits
+            )
+            response.success = True
+            response.message = (
+                f'exported {pgm_path} and {yaml_path}: keepout_cells={cells}, '
+                f'lidar_rack_obs={self.grid.lidar_rack_obs}, '
+                f'ground_obs={self.grid.ground_obs}, '
+                f'coverage_cells={len(self.grid.coverage)}'
+            )
+            self.get_logger().info(response.message)
+        except Exception as exc:
+            response.success = False
+            response.message = f'export failed: {exc}'
+            self.get_logger().error(response.message)
+        return response
+
+
+def main(args=None) -> None:
+    """Run SemanticKeepoutMapperNode."""
+    rclpy.init(args=args)
+    node = SemanticKeepoutMapperNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
