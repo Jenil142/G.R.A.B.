@@ -312,17 +312,38 @@ def extract_post_centroids(
     origin_x: float,
     origin_y: float,
     max_post_extent_m: float = 0.40,
+    wall_buffer_m: float = 0.30,
 ) -> list[tuple[float, float]]:
-    """Extract (x, y) map centroids of isolated rack posts, rejecting walls."""
+    """Extract (x, y) map centroids of isolated rack posts, rejecting walls and wall pillars."""
     occ = (occ_grid >= 65).astype(np.uint8)
-    num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(occ, connectivity=8)
-    posts: list[tuple[float, float]] = []
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(occ, connectivity=8)
+
+    # Build a dilated wall mask so wall-mounted pilasters/trim are never treated as rack legs.
+    wall_mask = np.zeros_like(occ)
+    candidate_posts: list[tuple[int, float, float]] = []
     for lbl in range(1, num_labels):
         w_m = float(stats[lbl, cv2.CC_STAT_WIDTH]) * resolution
         h_m = float(stats[lbl, cv2.CC_STAT_HEIGHT]) * resolution
         if max(w_m, h_m) > max_post_extent_m:
+            wall_mask[labels == lbl] = 1
+        else:
+            cx, cy = float(centroids[lbl, 0]), float(centroids[lbl, 1])
+            candidate_posts.append((lbl, cx, cy))
+
+    buf_px = max(1, int(round(wall_buffer_m / resolution)))
+    if np.any(wall_mask):
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * buf_px + 1, 2 * buf_px + 1))
+        wall_zone = cv2.dilate(wall_mask, kernel)
+    else:
+        wall_zone = wall_mask
+
+    h_grid, w_grid = occ.shape
+    posts: list[tuple[float, float]] = []
+    for _, cx, cy in candidate_posts:
+        ix = min(w_grid - 1, max(0, int(round(cx))))
+        iy = min(h_grid - 1, max(0, int(round(cy))))
+        if wall_zone[iy, ix] > 0:
             continue
-        cx, cy = float(centroids[lbl, 0]), float(centroids[lbl, 1])
         posts.append((origin_x + (cx + 0.5) * resolution, origin_y + (cy + 0.5) * resolution))
     return posts
 
@@ -374,8 +395,8 @@ def match_rack_detection_to_posts(
 def reconstruct_rack_rectangles(
     post_centroids: list[tuple[float, float]],
     confirmed_post_keys: set[tuple[int, int]] | None = None,
-    max_leg_gap_m: float = 1.25,
-    pad_m: float = 0.06,
+    max_leg_gap_m: float = 1.05,
+    pad_m: float = 0.04,
     resolution: float = 0.05,
     key_bin_m: float = 0.15,
     require_camera_confirmation: bool = False,

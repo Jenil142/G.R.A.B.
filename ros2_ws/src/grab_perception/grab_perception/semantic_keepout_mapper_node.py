@@ -214,7 +214,7 @@ class SemanticKeepoutMapperNode(Node):
         self.base_frame = self.declare_parameter('base_frame', 'base_footprint').value
         self.process_hz = float(self.declare_parameter('process_hz', 4.0).value)
         self.min_hits = int(self.declare_parameter('min_hits', 2).value)
-        self.inflation_m = float(self.declare_parameter('inflation_m', 0.20).value)
+        self.inflation_m = float(self.declare_parameter('inflation_m', 0.05).value)
         self.slam_map_yaml = str(self.declare_parameter('slam_map_yaml', '').value)
         self.keepout_output_prefix = str(
             self.declare_parameter('keepout_output_prefix', '').value
