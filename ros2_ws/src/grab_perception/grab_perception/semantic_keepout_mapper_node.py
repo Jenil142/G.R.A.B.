@@ -219,6 +219,10 @@ class SemanticKeepoutMapperNode(Node):
         self.keepout_output_prefix = str(
             self.declare_parameter('keepout_output_prefix', '').value
         )
+        self.use_camera = bool(self.declare_parameter('use_camera', False).value)
+        self.require_camera_for_racks = bool(
+            self.declare_parameter('require_camera_for_racks', False).value
+        )
         self.detector_type = str(self.declare_parameter('detector_type', 'auto').value)
         self.yolo_model_path = str(self.declare_parameter('yolo_model_path', '').value)
         self.yolo_input_size = int(self.declare_parameter('yolo_input_size', 416).value)
@@ -231,7 +235,10 @@ class SemanticKeepoutMapperNode(Node):
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.detector, self.detector_tag = self._build_detector()
+        if self.use_camera:
+            self.detector, self.detector_tag = self._build_detector()
+        else:
+            self.detector, self.detector_tag = None, 'LIDAR-ONLY'
         self.grid = SemanticObstacleGrid(resolution=0.05)
 
         self.intrinsics: CameraIntrinsics | None = None
@@ -246,17 +253,19 @@ class SemanticKeepoutMapperNode(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
-        self.create_subscription(CameraInfo, '/camera/camera_info', self._on_info, 10)
-        self.create_subscription(RosImage, '/camera/image_raw', self._on_image, sensor_qos)
-        self.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos)
         self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
+        if self.use_camera:
+            self.create_subscription(CameraInfo, '/camera/camera_info', self._on_info, 10)
+            self.create_subscription(RosImage, '/camera/image_raw', self._on_image, sensor_qos)
+            self.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos)
 
         self.pc_pub = self.create_publisher(PointCloud2, '/semantic_obstacles', 10)
         self.debug_img_pub = self.create_publisher(RosImage, '/semantic_mapper/debug_image', 5)
         self.marker_pub = self.create_publisher(MarkerArray, '/semantic_mapper/markers', 5)
         self.create_service(Trigger, '/grab/export_keepout_mask', self._on_export)
 
-        self.create_timer(1.0 / max(0.5, self.process_hz), self._process_tick)
+        if self.use_camera:
+            self.create_timer(1.0 / max(0.5, self.process_hz), self._process_tick)
         self.create_timer(0.5, self._publish_obstacles)
 
         self.get_logger().info(
@@ -311,7 +320,11 @@ class SemanticKeepoutMapperNode(Node):
             float(msg.info.origin.position.x),
             float(msg.info.origin.position.y),
         )
-        self.grid.update_rack_geometry(self.post_centroids, min_hits=self.min_hits)
+        self.grid.update_rack_geometry(
+            self.post_centroids,
+            min_hits=self.min_hits,
+            require_camera_confirmation=self.require_camera_for_racks,
+        )
 
     def _lookup_mat(self, target: str, source: str, stamp=None) -> np.ndarray | None:
         query_time = rclpy.time.Time.from_msg(stamp) if stamp is not None else rclpy.time.Time()
@@ -395,7 +408,11 @@ class SemanticKeepoutMapperNode(Node):
                     self.grid.add_observation(obs)
 
         if rack_updated:
-            self.grid.update_rack_geometry(self.post_centroids, min_hits=self.min_hits)
+            self.grid.update_rack_geometry(
+                self.post_centroids,
+                min_hits=self.min_hits,
+                require_camera_confirmation=self.require_camera_for_racks,
+            )
 
         if self.debug_img_pub.get_subscription_count() > 0:
             vis = _draw_debug_overlay(

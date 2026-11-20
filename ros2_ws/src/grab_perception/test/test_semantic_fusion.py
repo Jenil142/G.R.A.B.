@@ -236,10 +236,23 @@ def test_post_extraction_and_rack_rectangle_reconstruction():
 
     # Camera confirms only one front leg of Rack A at (1.0, 1.0).
     confirmed_keys = {(int(round(1.0 / 0.15)), int(round(1.0 / 0.15)))}
-    cells = reconstruct_rack_rectangles(posts, confirmed_keys, resolution=res)
+    cells = reconstruct_rack_rectangles(
+        posts, confirmed_keys, resolution=res, require_camera_confirmation=True
+    )
     # Center of Rack A (1.45, 1.225) -> cell (29, 24) must be filled.
     assert (29, 24) in cells
     # Center of aisle (1.45, 2.45) -> cell (29, 49) must stay free.
     assert (29, 49) not in cells
     # Unconfirmed Rack B (1.45, 3.675) -> cell (29, 73) must not be filled yet.
     assert (29, 73) not in cells
+
+    # Pure LiDAR-only geometric mode: both 4-post racks fill automatically, while a 2-post
+    # doorway (0.9 m apart) must NOT be filled.
+    doorway_posts = [(4.5, 1.0), (4.5, 1.9)]
+    lidar_cells = reconstruct_rack_rectangles(
+        posts + doorway_posts, resolution=res, require_camera_confirmation=False
+    )
+    assert (29, 24) in lidar_cells
+    assert (29, 73) in lidar_cells
+    assert (29, 49) not in lidar_cells
+    assert (int(4.5 / res), int(1.45 / res)) not in lidar_cells

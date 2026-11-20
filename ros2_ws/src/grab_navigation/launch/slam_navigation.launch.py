@@ -69,6 +69,8 @@ def generate_launch_description():
     log_level = LaunchConfiguration('log_level')
     auto_explore = LaunchConfiguration('auto_explore')
     use_semantic_mapper = LaunchConfiguration('use_semantic_mapper')
+    use_camera = LaunchConfiguration('use_camera')
+    require_camera_for_racks = LaunchConfiguration('require_camera_for_racks')
     detector_type = LaunchConfiguration('detector_type')
     yolo_model_path = LaunchConfiguration('yolo_model_path')
     save_map_path = LaunchConfiguration('save_map_path')
@@ -259,6 +261,10 @@ def generate_launch_description():
                 'use_sim_time': use_sim_time,
                 'slam_map_yaml': [save_map_path, '.yaml'],
                 'keepout_output_prefix': [save_map_path, '_keepout'],
+                'use_camera': ParameterValue(use_camera, value_type=bool),
+                'require_camera_for_racks': ParameterValue(
+                    require_camera_for_racks, value_type=bool
+                ),
                 'detector_type': detector_type,
                 'yolo_model_path': yolo_model_path,
             }
@@ -339,6 +345,16 @@ def generate_launch_description():
             'use_semantic_mapper',
             default_value='true',
             description='Launch camera + LiDAR semantic obstacle and keepout mapper.',
+        ),
+        DeclareLaunchArgument(
+            'use_camera',
+            default_value='false',
+            description='Enable optional camera/YOLO fusion for low pallets and rack voting.',
+        ),
+        DeclareLaunchArgument(
+            'require_camera_for_racks',
+            default_value='false',
+            description='Require camera confirmation before filling 4-post LiDAR rack rectangles.',
         ),
         DeclareLaunchArgument(
             'detector_type',

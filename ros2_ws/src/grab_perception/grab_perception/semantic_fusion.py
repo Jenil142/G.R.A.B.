@@ -373,15 +373,20 @@ def match_rack_detection_to_posts(
 
 def reconstruct_rack_rectangles(
     post_centroids: list[tuple[float, float]],
-    confirmed_post_keys: set[tuple[int, int]],
+    confirmed_post_keys: set[tuple[int, int]] | None = None,
     max_leg_gap_m: float = 1.25,
     pad_m: float = 0.06,
     resolution: float = 0.05,
     key_bin_m: float = 0.15,
+    require_camera_confirmation: bool = False,
+    min_posts: int = 4,
 ) -> set[tuple[int, int]]:
-    """Group camera-confirmed rack posts into crisp rotated-rectangle keepout cells."""
+    """Group isolated SLAM rack posts into crisp rotated-rectangle keepout cells."""
     n = len(post_centroids)
-    if n < 3 or not confirmed_post_keys:
+    min_required = 3 if require_camera_confirmation else max(4, int(min_posts))
+    if n < min_required:
+        return set()
+    if require_camera_confirmation and not confirmed_post_keys:
         return set()
 
     pts = np.asarray(post_centroids, dtype=np.float64)
@@ -407,28 +412,30 @@ def reconstruct_rack_rectangles(
                     visited[inb] = True
                     stack.append(inb)
 
-        if len(comp_idx) < 3:
+        if len(comp_idx) < min_required:
             continue
 
-        confirmed = False
-        for idx in comp_idx:
-            kx = int(round(pts[idx, 0] / key_bin_m))
-            ky = int(round(pts[idx, 1] / key_bin_m))
-            for ox in (-1, 0, 1):
-                for oy in (-1, 0, 1):
-                    if (kx + ox, ky + oy) in confirmed_post_keys:
-                        confirmed = True
+        if require_camera_confirmation:
+            confirmed = False
+            for idx in comp_idx:
+                kx = int(round(pts[idx, 0] / key_bin_m))
+                ky = int(round(pts[idx, 1] / key_bin_m))
+                for ox in (-1, 0, 1):
+                    for oy in (-1, 0, 1):
+                        if (kx + ox, ky + oy) in confirmed_post_keys:
+                            confirmed = True
+                            break
+                    if confirmed:
                         break
                 if confirmed:
                     break
-            if confirmed:
-                break
-        if not confirmed:
-            continue
+            if not confirmed:
+                continue
 
         comp_pts = pts[comp_idx].astype(np.float32)
         (cx, cy), (rw, rh), angle = cv2.minAreaRect(comp_pts)
-        if min(rw, rh) < 0.20 or max(rw, rh) > 4.5:
+        min_side, max_side = min(rw, rh), max(rw, rh)
+        if min_side < 0.25 or min_side > 1.50 or max_side < 0.40 or max_side > 5.0:
             continue
 
         expanded = ((cx, cy), (rw + 2.0 * pad_m, rh + 2.0 * pad_m), angle)
@@ -486,12 +493,22 @@ class SemanticObstacleGrid:
         self.lidar_rack_obs += 1
 
     def update_rack_geometry(
-        self, post_centroids: list[tuple[float, float]], min_hits: int = 2
+        self,
+        post_centroids: list[tuple[float, float]],
+        min_hits: int = 2,
+        require_camera_confirmation: bool = False,
     ) -> None:
-        """Recompute exact rectangular rack footprints from SLAM posts + camera evidence."""
-        confirmed_keys = {k for k, v in self.rack_post_hits.items() if v >= min_hits}
+        """Recompute exact rectangular rack footprints from live SLAM posts."""
+        confirmed_keys = (
+            {k for k, v in self.rack_post_hits.items() if v >= min_hits}
+            if require_camera_confirmation
+            else None
+        )
         self.reconstructed_rack_cells = reconstruct_rack_rectangles(
-            post_centroids, confirmed_keys, resolution=self.resolution
+            post_centroids,
+            confirmed_keys,
+            resolution=self.resolution,
+            require_camera_confirmation=require_camera_confirmation,
         )
 
     def add_observation(self, obs: FusedObstacleObservation) -> None:
