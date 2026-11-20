@@ -175,3 +175,20 @@ def test_gz_ros2_control_plugin_hook() -> None:
 
     urdf_real_hw = _expand_xacro(use_sim='false', controllers_file='/tmp/controllers.yaml')
     assert 'GazeboSimROS2ControlPlugin' not in urdf_real_hw
+
+
+def test_rplidar_a1m8_datasheet_specs():
+    """Simulated gpu_lidar must match SLAMTEC RPLIDAR A1M8 rev.3.0 datasheet parameters."""
+    urdf = _expand_xacro(use_sim='true')
+    root = ET.fromstring(urdf)
+    sensor = root.find('.//sensor[@name="lidar_sensor"]')
+    assert sensor is not None
+    assert float(sensor.find('update_rate').text) == pytest.approx(5.5)
+    assert int(sensor.find('.//horizontal/samples').text) == 1450
+    assert float(sensor.find('.//range/min').text) == pytest.approx(0.15)
+    assert float(sensor.find('.//range/max').text) == pytest.approx(12.0)
+    assert float(sensor.find('.//range/resolution').text) == pytest.approx(0.001)
+    noise = sensor.find('.//lidar/noise')
+    assert noise is not None
+    assert noise.find('type').text == 'gaussian'
+    assert float(noise.find('stddev').text) == pytest.approx(0.01)
