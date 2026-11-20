@@ -256,3 +256,36 @@ def test_post_extraction_and_rack_rectangle_reconstruction():
     assert (29, 73) in lidar_cells
     assert (29, 49) not in lidar_cells
     assert (int(4.5 / res), int(1.45 / res)) not in lidar_cells
+
+
+def test_calibrated_rack_dimensions_snap_and_filter_clutter():
+    """First-run rack width/length calibration snaps valid racks and rejects non-rack clutter."""
+    from grab_perception.semantic_fusion import RackCalibration, reconstruct_rack_rectangles
+
+    res = 0.05
+    cal = RackCalibration(width_m=0.45, length_m=1.80, tolerance_m=0.22)
+    # 6-leg rack with slightly noisy SLAM leg positions (1.72 m x 0.41 m -> snaps to 1.80 x 0.45).
+    rack_posts = [
+        (1.04, 1.02), (1.90, 1.02), (2.76, 1.02),
+        (1.04, 1.43), (1.90, 1.43), (2.76, 1.43),
+    ]
+    # Non-rack 4-post clutter (0.95 m x 0.90 m square pallet/table -> must be rejected!).
+    clutter_posts = [
+        (5.0, 1.0), (5.95, 1.0), (5.0, 1.90), (5.95, 1.90),
+    ]
+
+    cells = reconstruct_rack_rectangles(
+        rack_posts + clutter_posts,
+        resolution=res,
+        require_camera_confirmation=False,
+        calibration=cal,
+    )
+    # Rack center (1.90, 1.225) -> cell (38, 24) must be filled.
+    assert (38, 24) in cells
+    # Clutter center (5.475, 1.45) -> cell (109, 29) must NOT be filled.
+    assert (109, 29) not in cells
+    # Verify exact snapped extent along X matches ~1.80 m (36 cells +/- 2).
+    xs = [gx for gx, _ in cells]
+    ys = [gy for _, gy in cells]
+    assert 34 <= (max(xs) - min(xs) + 1) <= 38
+    assert 8 <= (max(ys) - min(ys) + 1) <= 11

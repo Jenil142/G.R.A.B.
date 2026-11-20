@@ -31,6 +31,7 @@ from grab_perception.semantic_fusion import (
     extract_post_centroids,
     match_rack_detection_to_posts,
     project_ground_bbox_to_map,
+    RackCalibration,
     SemanticObstacleGrid,
     WarehouseColorDetector,
 )
@@ -223,6 +224,14 @@ class SemanticKeepoutMapperNode(Node):
         self.require_camera_for_racks = bool(
             self.declare_parameter('require_camera_for_racks', False).value
         )
+        rack_width_m = float(self.declare_parameter('rack_width_m', 0.0).value)
+        rack_length_m = float(self.declare_parameter('rack_length_m', 0.0).value)
+        rack_tol_m = float(self.declare_parameter('rack_dim_tolerance_m', 0.22).value)
+        self.rack_calibration = RackCalibration(
+            width_m=rack_width_m,
+            length_m=rack_length_m,
+            tolerance_m=rack_tol_m,
+        )
         self.detector_type = str(self.declare_parameter('detector_type', 'auto').value)
         self.yolo_model_path = str(self.declare_parameter('yolo_model_path', '').value)
         self.yolo_input_size = int(self.declare_parameter('yolo_input_size', 416).value)
@@ -268,9 +277,15 @@ class SemanticKeepoutMapperNode(Node):
             self.create_timer(1.0 / max(0.5, self.process_hz), self._process_tick)
         self.create_timer(0.5, self._publish_obstacles)
 
+        cal_str = (
+            f'calibrated {self.rack_calibration.width_m:.2f}m x '
+            f'{self.rack_calibration.length_m:.2f}m'
+            if self.rack_calibration.enabled
+            else 'auto-detect'
+        )
         self.get_logger().info(
-            f'semantic_keepout_mapper ready [{self.detector_tag}] '
-            '(camera + LiDAR fusion -> /semantic_obstacles)'
+            f'semantic_keepout_mapper ready [{self.detector_tag}, racks={cal_str}] '
+            '(-> /semantic_obstacles)'
         )
 
     def _build_detector(self):
@@ -324,6 +339,7 @@ class SemanticKeepoutMapperNode(Node):
             self.post_centroids,
             min_hits=self.min_hits,
             require_camera_confirmation=self.require_camera_for_racks,
+            calibration=self.rack_calibration,
         )
 
     def _lookup_mat(self, target: str, source: str, stamp=None) -> np.ndarray | None:
@@ -412,6 +428,7 @@ class SemanticKeepoutMapperNode(Node):
                 self.post_centroids,
                 min_hits=self.min_hits,
                 require_camera_confirmation=self.require_camera_for_racks,
+                calibration=self.rack_calibration,
             )
 
         if self.debug_img_pub.get_subscription_count() > 0:

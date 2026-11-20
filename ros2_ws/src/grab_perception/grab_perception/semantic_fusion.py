@@ -392,6 +392,49 @@ def match_rack_detection_to_posts(
     return [post_centroids[i] for i in sorted(matched)]
 
 
+@dataclass(frozen=True)
+class RackCalibration:
+    """Optional first-run warehouse rack dimensions (0.0 disables snapping/filtering)."""
+
+    width_m: float = 0.0
+    length_m: float = 0.0
+    tolerance_m: float = 0.22
+    allow_back_to_back: bool = True
+
+    @property
+    def enabled(self) -> bool:
+        """Return True when both width and length calibration dimensions are set."""
+        return self.width_m > 0.0 and self.length_m > 0.0
+
+
+def _match_calibrated_rack(
+    rw: float, rh: float, cal: RackCalibration
+) -> tuple[float, float] | None:
+    """Validate fitted (rw, rh) against calibrated rack size and return snapped (rw, rh)."""
+    short_is_w = rw <= rh
+    short_s = rw if short_is_w else rh
+    long_s = rh if short_is_w else rw
+
+    # Check single rack depth or back-to-back paired rack depth (2 * width + ~0.10 m gap).
+    snapped_short: float | None = None
+    if abs(short_s - cal.width_m) <= cal.tolerance_m:
+        snapped_short = cal.width_m
+    elif cal.allow_back_to_back:
+        paired = 2.0 * cal.width_m + 0.10
+        if abs(short_s - paired) <= cal.tolerance_m + 0.12:
+            snapped_short = paired
+    if snapped_short is None:
+        return None
+
+    # Check single rack length or contiguous multi-bay rack row (1x, 2x, 3x length).
+    k = max(1, min(3, int(round(long_s / cal.length_m))))
+    target_long = k * cal.length_m
+    if abs(long_s - target_long) > cal.tolerance_m * (1.0 + 0.25 * (k - 1)):
+        return None
+
+    return (snapped_short, target_long) if short_is_w else (target_long, snapped_short)
+
+
 def reconstruct_rack_rectangles(
     post_centroids: list[tuple[float, float]],
     confirmed_post_keys: set[tuple[int, int]] | None = None,
@@ -401,6 +444,7 @@ def reconstruct_rack_rectangles(
     key_bin_m: float = 0.15,
     require_camera_confirmation: bool = False,
     min_posts: int = 4,
+    calibration: RackCalibration | None = None,
 ) -> set[tuple[int, int]]:
     """Group isolated SLAM rack posts into crisp rotated-rectangle keepout cells."""
     n = len(post_centroids)
@@ -410,10 +454,15 @@ def reconstruct_rack_rectangles(
     if require_camera_confirmation and not confirmed_post_keys:
         return set()
 
+    cal = calibration if (calibration is not None and calibration.enabled) else None
+    eff_gap = max_leg_gap_m
+    if cal is not None:
+        eff_gap = min(1.50, max(max_leg_gap_m, max(cal.width_m, cal.length_m * 0.55) + 0.15))
+
     pts = np.asarray(post_centroids, dtype=np.float64)
     visited = [False] * n
     cells: set[tuple[int, int]] = set()
-    gap2 = max_leg_gap_m * max_leg_gap_m
+    gap2 = eff_gap * eff_gap
 
     for i in range(n):
         if visited[i]:
@@ -455,11 +504,18 @@ def reconstruct_rack_rectangles(
 
         comp_pts = pts[comp_idx].astype(np.float32)
         (cx, cy), (rw, rh), angle = cv2.minAreaRect(comp_pts)
-        min_side, max_side = min(rw, rh), max(rw, rh)
-        if min_side < 0.25 or min_side > 1.50 or max_side < 0.40 or max_side > 5.0:
-            continue
+        if cal is not None:
+            snapped = _match_calibrated_rack(float(rw), float(rh), cal)
+            if snapped is None:
+                continue
+            final_w, final_h = snapped
+        else:
+            min_side, max_side = min(rw, rh), max(rw, rh)
+            if min_side < 0.25 or min_side > 1.50 or max_side < 0.40 or max_side > 5.0:
+                continue
+            final_w, final_h = float(rw) + 2.0 * pad_m, float(rh) + 2.0 * pad_m
 
-        expanded = ((cx, cy), (rw + 2.0 * pad_m, rh + 2.0 * pad_m), angle)
+        expanded = ((cx, cy), (final_w, final_h), angle)
         box = cv2.boxPoints(expanded)
         gx_min = int(math.floor(float(np.min(box[:, 0])) / resolution))
         gx_max = int(math.floor(float(np.max(box[:, 0])) / resolution))
@@ -518,6 +574,7 @@ class SemanticObstacleGrid:
         post_centroids: list[tuple[float, float]],
         min_hits: int = 2,
         require_camera_confirmation: bool = False,
+        calibration: RackCalibration | None = None,
     ) -> None:
         """Recompute exact rectangular rack footprints from live SLAM posts."""
         confirmed_keys = (
@@ -530,6 +587,7 @@ class SemanticObstacleGrid:
             confirmed_keys,
             resolution=self.resolution,
             require_camera_confirmation=require_camera_confirmation,
+            calibration=calibration,
         )
 
     def add_observation(self, obs: FusedObstacleObservation) -> None:

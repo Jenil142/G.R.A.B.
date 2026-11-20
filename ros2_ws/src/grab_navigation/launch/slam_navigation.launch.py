@@ -71,6 +71,8 @@ def generate_launch_description():
     use_semantic_mapper = LaunchConfiguration('use_semantic_mapper')
     use_camera = LaunchConfiguration('use_camera')
     require_camera_for_racks = LaunchConfiguration('require_camera_for_racks')
+    rack_width_m = LaunchConfiguration('rack_width_m')
+    rack_length_m = LaunchConfiguration('rack_length_m')
     detector_type = LaunchConfiguration('detector_type')
     yolo_model_path = LaunchConfiguration('yolo_model_path')
     save_map_path = LaunchConfiguration('save_map_path')
@@ -265,6 +267,8 @@ def generate_launch_description():
                 'require_camera_for_racks': ParameterValue(
                     require_camera_for_racks, value_type=bool
                 ),
+                'rack_width_m': ParameterValue(rack_width_m, value_type=float),
+                'rack_length_m': ParameterValue(rack_length_m, value_type=float),
                 'detector_type': detector_type,
                 'yolo_model_path': yolo_model_path,
             }
@@ -355,6 +359,16 @@ def generate_launch_description():
             'require_camera_for_racks',
             default_value='false',
             description='Require camera confirmation before filling 4-post LiDAR rack rectangles.',
+        ),
+        DeclareLaunchArgument(
+            'rack_width_m',
+            default_value='0.0',
+            description='First-run calibration: physical rack depth/width in meters (0.0 = auto).',
+        ),
+        DeclareLaunchArgument(
+            'rack_length_m',
+            default_value='0.0',
+            description='First-run calibration: physical rack length in meters (0.0 = auto).',
         ),
         DeclareLaunchArgument(
             'detector_type',
