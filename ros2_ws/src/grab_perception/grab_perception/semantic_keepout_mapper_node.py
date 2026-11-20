@@ -223,7 +223,7 @@ class SemanticKeepoutMapperNode(Node):
         self.yolo_model_path = str(self.declare_parameter('yolo_model_path', '').value)
         self.yolo_input_size = int(self.declare_parameter('yolo_input_size', 416).value)
         self.yolo_conf_threshold = float(
-            self.declare_parameter('yolo_conf_threshold', 0.35).value
+            self.declare_parameter('yolo_conf_threshold', 0.50).value
         )
         self.yolo_iou_threshold = float(
             self.declare_parameter('yolo_iou_threshold', 0.45).value

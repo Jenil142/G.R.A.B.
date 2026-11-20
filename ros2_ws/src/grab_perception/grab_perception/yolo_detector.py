@@ -54,8 +54,9 @@ def decode_yolo_output(
     pad_x: int,
     pad_y: int,
     class_names: tuple[str, ...] = DEFAULT_CLASS_NAMES,
-    conf_threshold: float = 0.35,
+    conf_threshold: float = 0.50,
     iou_threshold: float = 0.45,
+    max_box_area_ratio: float = 0.85,
 ) -> list[VisualDetection]:
     """Decode Ultralytics YOLOv8/YOLO11 ONNX output tensor into VisualDetections."""
     arr = np.asarray(raw_output, dtype=np.float32)
@@ -105,10 +106,13 @@ def decode_yolo_output(
     boxes_xywh: list[list[int]] = []
     conf_list: list[float] = []
     valid_indices: list[int] = []
+    img_area = max(1.0, float(img_w * img_h))
     for idx in range(preds.shape[0]):
         w_box = int(round(float(x2[idx] - x1[idx])))
         h_box = int(round(float(y2[idx] - y1[idx])))
         if w_box < 4 or h_box < 4:
+            continue
+        if (float(w_box * h_box) / img_area) > max_box_area_ratio:
             continue
         boxes_xywh.append([int(round(float(x1[idx]))), int(round(float(y1[idx]))), w_box, h_box])
         conf_list.append(float(confs[idx]))
@@ -147,8 +151,9 @@ class YoloOnnxDetector:
         self,
         model_path: str,
         input_size: int = 416,
-        conf_threshold: float = 0.35,
+        conf_threshold: float = 0.50,
         iou_threshold: float = 0.45,
+        max_box_area_ratio: float = 0.85,
         class_names: tuple[str, ...] = DEFAULT_CLASS_NAMES,
     ) -> None:
         """Load an exported Ultralytics ONNX model into OpenCV DNN (CPU)."""
@@ -158,6 +163,7 @@ class YoloOnnxDetector:
         self.input_size = int(input_size)
         self.conf_threshold = float(conf_threshold)
         self.iou_threshold = float(iou_threshold)
+        self.max_box_area_ratio = float(max_box_area_ratio)
         self.class_names = tuple(class_names)
         self.net = cv2.dnn.readNetFromONNX(model_path)
         self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
@@ -183,4 +189,5 @@ class YoloOnnxDetector:
             class_names=self.class_names,
             conf_threshold=self.conf_threshold,
             iou_threshold=self.iou_threshold,
+            max_box_area_ratio=self.max_box_area_ratio,
         )

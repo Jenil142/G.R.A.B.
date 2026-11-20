@@ -81,3 +81,21 @@ def test_yolo_onnx_detector_missing_model_raises():
     """Requesting a nonexistent ONNX file must raise FileNotFoundError."""
     with pytest.raises(FileNotFoundError):
         YoloOnnxDetector('/tmp/does_not_exist_warehouse_yolo11n.onnx')
+
+
+def test_decode_yolo_output_rejects_full_frame_false_positive():
+    """Degenerate boxes covering >85% of the frame (blank-wall FP) must be dropped."""
+    scale = 416.0 / 640.0
+    pad_x, pad_y = 0, 52
+    preds = np.array([
+        [320 * scale + pad_x, 240 * scale + pad_y, 636 * scale, 476 * scale, 0.92, 0.01, 0.01],
+        [200 * scale + pad_x, 240 * scale + pad_y, 160 * scale, 200 * scale, 0.65, 0.01, 0.01],
+    ], dtype=np.float32)
+    dets = decode_yolo_output(
+        preds.T[np.newaxis, :, :],
+        img_w=640, img_h=480, scale=scale, pad_x=pad_x, pad_y=pad_y,
+        conf_threshold=0.50, max_box_area_ratio=0.85,
+    )
+    assert len(dets) == 1
+    assert dets[0].label == 'rack'
+    assert abs(dets[0].u_min - 120) <= 2
