@@ -18,11 +18,17 @@ install(
   DESTINATION lib/${PROJECT_NAME}
 )
 
+install(
+  DIRECTORY models
+  DESTINATION share/${PROJECT_NAME}
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_semantic_fusion test/test_semantic_fusion.py)
+  ament_add_pytest_test(test_yolo_detector test/test_yolo_detector.py)
 endif()
 
 ament_package()

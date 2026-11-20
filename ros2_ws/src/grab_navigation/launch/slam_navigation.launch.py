@@ -50,9 +50,13 @@ from nav2_common.launch import RewrittenYaml
 def generate_launch_description():
     """Generate launch description for world-agnostic SLAM plus Nav2 exploration."""
     nav_share = get_package_share_directory('grab_navigation')
+    perception_share = get_package_share_directory('grab_perception')
     default_slam_params = os.path.join(nav_share, 'config', 'slam_params.yaml')
     default_nav2_params = os.path.join(nav_share, 'config', 'nav2_params.yaml')
     default_rviz = os.path.join(nav_share, 'rviz', 'nav2.rviz')
+    default_yolo_model = os.path.join(
+        perception_share, 'models', 'warehouse_yolo11n.onnx'
+    )
     default_save_map_path = (
         '/home/jenil/GRAB-ROBOT/ros2_ws/src/grab_navigation/maps/slam_generated_map'
     )
@@ -65,6 +69,8 @@ def generate_launch_description():
     log_level = LaunchConfiguration('log_level')
     auto_explore = LaunchConfiguration('auto_explore')
     use_semantic_mapper = LaunchConfiguration('use_semantic_mapper')
+    detector_type = LaunchConfiguration('detector_type')
+    yolo_model_path = LaunchConfiguration('yolo_model_path')
     save_map_path = LaunchConfiguration('save_map_path')
     max_exploration_sec = LaunchConfiguration('max_exploration_sec')
     rviz = LaunchConfiguration('rviz')
@@ -253,6 +259,8 @@ def generate_launch_description():
                 'use_sim_time': use_sim_time,
                 'slam_map_yaml': [save_map_path, '.yaml'],
                 'keepout_output_prefix': [save_map_path, '_keepout'],
+                'detector_type': detector_type,
+                'yolo_model_path': yolo_model_path,
             }
         ],
         condition=IfCondition(use_semantic_mapper),
@@ -331,6 +339,16 @@ def generate_launch_description():
             'use_semantic_mapper',
             default_value='true',
             description='Launch camera + LiDAR semantic obstacle and keepout mapper.',
+        ),
+        DeclareLaunchArgument(
+            'detector_type',
+            default_value='auto',
+            description='Obstacle detector backend: auto, yolo_onnx, or color.',
+        ),
+        DeclareLaunchArgument(
+            'yolo_model_path',
+            default_value=default_yolo_model,
+            description='Path to fine-tuned YOLO11n/YOLOv8n ONNX warehouse model.',
         ),
         DeclareLaunchArgument(
             'save_map_path',

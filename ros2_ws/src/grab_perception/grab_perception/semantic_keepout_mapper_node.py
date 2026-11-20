@@ -34,6 +34,7 @@ from grab_perception.semantic_fusion import (
     SemanticObstacleGrid,
     WarehouseColorDetector,
 )
+from grab_perception.yolo_detector import YoloOnnxDetector
 from nav_msgs.msg import OccupancyGrid
 import numpy as np
 import rclpy
@@ -136,6 +137,7 @@ def _draw_debug_overlay(
     lidar_rack_obs: int,
     ground_obs: int,
     confirmed_pts: int,
+    detector_tag: str = 'COLOR-HSV',
 ) -> np.ndarray:
     """Annotate camera image with rack/pallet boxes, projected LiDAR dots, and status HUD."""
     vis = bgr.copy()
@@ -171,8 +173,8 @@ def _draw_debug_overlay(
 
     cv2.rectangle(vis, (0, 0), (vis.shape[1], 24), (20, 20, 20), -1)
     hud = (
-        f'GRAB MAPPING | Racks(Cam+LiDAR): {lidar_rack_obs} '
-        f'| Pallets(Cam): {ground_obs} | Keepout pts: {confirmed_pts}'
+        f'GRAB [{detector_tag}] | Racks: {lidar_rack_obs} '
+        f'| Pallets: {ground_obs} | Keepout: {confirmed_pts}'
     )
     cv2.putText(vis, hud, (8, 17), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
     return vis
@@ -217,10 +219,19 @@ class SemanticKeepoutMapperNode(Node):
         self.keepout_output_prefix = str(
             self.declare_parameter('keepout_output_prefix', '').value
         )
+        self.detector_type = str(self.declare_parameter('detector_type', 'auto').value)
+        self.yolo_model_path = str(self.declare_parameter('yolo_model_path', '').value)
+        self.yolo_input_size = int(self.declare_parameter('yolo_input_size', 416).value)
+        self.yolo_conf_threshold = float(
+            self.declare_parameter('yolo_conf_threshold', 0.35).value
+        )
+        self.yolo_iou_threshold = float(
+            self.declare_parameter('yolo_iou_threshold', 0.45).value
+        )
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.detector = WarehouseColorDetector()
+        self.detector, self.detector_tag = self._build_detector()
         self.grid = SemanticObstacleGrid(resolution=0.05)
 
         self.intrinsics: CameraIntrinsics | None = None
@@ -249,8 +260,28 @@ class SemanticKeepoutMapperNode(Node):
         self.create_timer(0.5, self._publish_obstacles)
 
         self.get_logger().info(
-            'semantic_keepout_mapper ready (camera + LiDAR fusion -> /semantic_obstacles)'
+            f'semantic_keepout_mapper ready [{self.detector_tag}] '
+            '(camera + LiDAR fusion -> /semantic_obstacles)'
         )
+
+    def _build_detector(self):
+        mode = self.detector_type.strip().lower()
+        has_model = bool(self.yolo_model_path) and os.path.isfile(self.yolo_model_path)
+        if mode == 'yolo_onnx' or (mode == 'auto' and has_model):
+            det = YoloOnnxDetector(
+                model_path=self.yolo_model_path,
+                input_size=self.yolo_input_size,
+                conf_threshold=self.yolo_conf_threshold,
+                iou_threshold=self.yolo_iou_threshold,
+            )
+            self.get_logger().info(f'Loaded YOLO ONNX detector: {self.yolo_model_path}')
+            return det, 'YOLO-ONNX'
+        if mode == 'auto' and self.yolo_model_path:
+            self.get_logger().warn(
+                f'YOLO ONNX model not found at {self.yolo_model_path}; '
+                'falling back to WarehouseColorDetector'
+            )
+        return WarehouseColorDetector(), 'COLOR-HSV'
 
     def _on_info(self, msg: CameraInfo) -> None:
         if self.intrinsics is None and msg.k[0] > 0.0:
@@ -376,6 +407,7 @@ class SemanticKeepoutMapperNode(Node):
                 self.grid.lidar_rack_obs,
                 self.grid.ground_obs,
                 len(self.grid.confirmed_points(min_hits=self.min_hits)),
+                detector_tag=self.detector_tag,
             )
             self.debug_img_pub.publish(_bgr_to_image(vis, cam_frame, img_msg.header.stamp))
 
