@@ -126,11 +126,16 @@ def generate_launch_description():
         namespace='',
     )
 
-    slam_configure_event = EmitEvent(
-        event=ChangeState(
-            lifecycle_node_matcher=matches_action(slam_toolbox_node),
-            transition_id=Transition.TRANSITION_CONFIGURE,
-        ),
+    slam_configure_event = TimerAction(
+        period=2.0,
+        actions=[
+            EmitEvent(
+                event=ChangeState(
+                    lifecycle_node_matcher=matches_action(slam_toolbox_node),
+                    transition_id=Transition.TRANSITION_CONFIGURE,
+                ),
+            ),
+        ],
         condition=IfCondition(
             AndSubstitution(autostart, NotSubstitution(use_lifecycle_manager))
         ),
@@ -294,7 +299,7 @@ def generate_launch_description():
     )
 
     lifecycle_manager_delayed = TimerAction(
-        period=3.0,
+        period=5.0,
         actions=[lifecycle_manager_navigation],
     )
 
