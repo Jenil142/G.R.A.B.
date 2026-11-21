@@ -23,13 +23,13 @@
         <state_interface name="velocity"/>
       </joint>
 
-      <joint name="${prefix}lift_joint">
+      <joint name="${prefix}mast_rotation_joint">
         <command_interface name="position"/>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
       </joint>
 
-      <joint name="${prefix}turntable_joint">
+      <joint name="${prefix}lift_joint">
         <command_interface name="position"/>
         <state_interface name="position"/>
         <state_interface name="velocity"/>

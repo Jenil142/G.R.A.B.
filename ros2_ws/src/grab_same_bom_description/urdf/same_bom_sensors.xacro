@@ -14,9 +14,9 @@
 
     <link name="${prefix}laser_frame">
       <visual>
-        <origin xyz="0.0 0.0 -0.0120" rpy="0 0 0"/>
+        <origin xyz="-0.0128 0.0 -0.0197" rpy="0 0 0"/>
         <geometry>
-          <box size="0.0560 0.0560 0.0140"/>
+          <box size="0.0968 0.0703 0.0320"/>
         </geometry>
         <material name="sb_lidar_dark"/>
       </visual>
@@ -43,7 +43,7 @@
 
     <link name="${prefix}laser_turret_visual_link">
       <visual>
-        <origin xyz="0.0 0.0 0.0065" rpy="0 0 0"/>
+        <origin xyz="0.0 0.0 -0.0018" rpy="0 0 0"/>
         <geometry>
           <cylinder radius="0.0280" length="0.0230"/>
         </geometry>
@@ -52,26 +52,32 @@
     </link>
 
     <gazebo reference="${prefix}laser_frame">
+      <!-- SLAMTEC RPLIDAR A1M8 rev.3.0 (5V typical: 5.5 Hz, 8 kHz -> 1450 samples/rev, 0.15-12.0 m) -->
       <sensor name="${prefix}lidar_sensor" type="gpu_lidar">
         <topic>scan</topic>
-        <update_rate>10</update_rate>
+        <update_rate>5.5</update_rate>
         <always_on>true</always_on>
         <visualize>true</visualize>
         <gz_frame_id>${prefix}laser_frame</gz_frame_id>
         <lidar>
           <scan>
             <horizontal>
-              <samples>360</samples>
+              <samples>1450</samples>
               <resolution>1</resolution>
-              <min_angle>-2.0943951</min_angle>
-              <max_angle>2.0943951</max_angle>
+              <min_angle>-3.14159265</min_angle>
+              <max_angle>3.14159265</max_angle>
             </horizontal>
           </scan>
           <range>
-            <min>0.12</min>
+            <min>0.15</min>
             <max>12.0</max>
-            <resolution>0.01</resolution>
+            <resolution>0.001</resolution>
           </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
         </lidar>
       </sensor>
     </gazebo>

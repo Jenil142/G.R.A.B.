@@ -3,6 +3,9 @@
   <material name="sb_chassis_gray">
     <color rgba="0.28 0.30 0.34 1.0"/>
   </material>
+  <material name="sb_enclosure_glass">
+    <color rgba="0.58 0.65 0.74 0.24"/>
+  </material>
   <material name="sb_deck_dark">
     <color rgba="0.18 0.20 0.23 1.0"/>
   </material>
@@ -38,5 +41,17 @@
   </material>
   <material name="sb_carton_brown">
     <color rgba="0.72 0.53 0.32 0.92"/>
+  </material>
+  <material name="sb_pcb_green">
+    <color rgba="0.10 0.56 0.28 1.0"/>
+  </material>
+  <material name="sb_driver_slate">
+    <color rgba="0.20 0.22 0.26 1.0"/>
+  </material>
+  <material name="sb_pneumatic_cyan">
+    <color rgba="0.16 0.62 0.72 1.0"/>
+  </material>
+  <material name="sb_led_green">
+    <color rgba="0.12 0.88 0.32 1.0"/>
   </material>
 </robot>

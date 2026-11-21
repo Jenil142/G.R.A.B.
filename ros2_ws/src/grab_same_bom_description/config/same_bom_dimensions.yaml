@@ -1,126 +1,180 @@
 same_bom_dimensions:
   base_link:
     origin_xyz: [0.0, 0.0, 0.0500]
-    length: 0.4000
-    width: 0.2600
-    height: 0.0850
-    top_z_footprint: 0.1100
-    rear_collision_origin_xyz: [-0.0525, 0.0, 0.0135]
-    rear_collision_size: [0.2950, 0.2600, 0.0770]
-    skid_collision_origin_xyz: [0.1475, 0.0, -0.0210]
-    skid_collision_size: [0.1050, 0.2600, 0.0080]
-    deck_collision_origin_xyz: [0.1475, 0.0, 0.0560]
-    deck_collision_size: [0.1050, 0.2600, 0.0080]
-    battery_origin_xyz: [-0.1100, 0.0, 0.0050]
-    battery_size: [0.1300, 0.1800, 0.0440]
+    length: 0.3200
+    width: 0.2800
+    height: 0.1400
+    top_z_footprint: 0.1903
+    body_box_origin_xyz: [0.0, 0.0, 0.0703]
+    body_box_size: [0.3200, 0.2800, 0.1400]
+    lidar_mount_box_origin_xyz: [0.2100, 0.0, 0.1053]
+    lidar_mount_box_size: [0.1000, 0.0700, 0.0750]
 
   wheels:
     radius: 0.0500
     tyre_width: 0.0265
-    separation: 0.2900
-    left_origin_xyz: [0.0, 0.1450, 0.0]
-    right_origin_xyz: [0.0, -0.1450, 0.0]
+    separation: 0.2510
+    left_origin_xyz: [0.0, 0.1255, 0.0]
+    right_origin_xyz: [0.0, -0.1255, 0.0]
 
   casters:
     radius: 0.0210
-    front_left_xyz: [0.1800, 0.1300, -0.0290]
-    front_right_xyz: [0.1800, -0.1300, -0.0290]
-    rear_left_xyz: [-0.1800, 0.1300, -0.0290]
-    rear_right_xyz: [-0.1800, -0.1300, -0.0290]
+    plate_size: [0.0480, 0.0630, 0.0072]
+    front_left_xyz: [0.1250, 0.1050, -0.0290]
+    front_right_xyz: [0.1250, -0.1050, -0.0290]
+    rear_left_xyz: [-0.1250, 0.1050, -0.0290]
+    rear_right_xyz: [-0.1250, -0.1050, -0.0290]
 
-  lidar:
-    origin_xyz: [0.1350, 0.0, 0.0220]
-    top_z_footprint: 0.0900
-    collision_box_origin_xyz: [0.0, 0.0, -0.0020]
-    collision_box_size: [0.0580, 0.0580, 0.0360]
+  internal_bom_components:
+    motor_drive_left:
+      origin_xyz: [0.0000, 0.0595, 0.0000]
+      size: [0.0360, 0.1150, 0.0360]
+    motor_drive_right:
+      origin_xyz: [0.0000, -0.0595, 0.0000]
+      size: [0.0360, 0.1150, 0.0360]
+    battery_lifepo4:
+      origin_xyz: [-0.0875, 0.0000, 0.0410]
+      size: [0.1350, 0.1400, 0.0700]
+    stepper_nema17_rot:
+      origin_xyz: [0.0951, 0.0000, 0.0280]
+      size: [0.0420, 0.0420, 0.0400]
+    stepper_nema23_lift:
+      origin_xyz: [0.0951, 0.0000, 0.0910]
+      size: [0.0570, 0.0570, 0.0510]
+    vacuum_pump_555:
+      origin_xyz: [0.0820, 0.0780, 0.0520]
+      size: [0.1180, 0.0600, 0.0600]
+    inline_air_filter:
+      origin_xyz: [0.0550, 0.0980, 0.1050]
+      size: [0.0600, 0.0350, 0.0350]
+    vacuum_check_valve:
+      origin_xyz: [0.1200, 0.0980, 0.1050]
+      size: [0.0520, 0.0220, 0.0220]
+    driver_bts7960_left:
+      origin_xyz: [0.0780, -0.0980, 0.0450]
+      size: [0.0500, 0.0500, 0.0430]
+    driver_bts7960_right:
+      origin_xyz: [0.1320, -0.0980, 0.0450]
+      size: [0.0500, 0.0500, 0.0430]
+    driver_tb6600_lift:
+      origin_xyz: [-0.1020, 0.0960, 0.1045]
+      size: [0.0960, 0.0710, 0.0370]
+    driver_tb6600_rot:
+      origin_xyz: [-0.1020, -0.0960, 0.1045]
+      size: [0.0960, 0.0710, 0.0370]
+    rpi4_heatsink:
+      origin_xyz: [-0.1020, 0.0000, 0.0985]
+      size: [0.0900, 0.0620, 0.0250]
+    esp32_devkit_v1:
+      origin_xyz: [-0.0150, 0.0000, 0.0925]
+      size: [0.0514, 0.0283, 0.0130]
+    irf520_mosfet:
+      origin_xyz: [-0.0150, 0.0450, 0.0960]
+      size: [0.0335, 0.0255, 0.0200]
+    dcdc_buck_conv:
+      origin_xyz: [-0.0150, -0.0500, 0.0970]
+      size: [0.0580, 0.0400, 0.0220]
 
   rear_rack:
-    origin_xyz: [-0.1050, 0.0, 0.0600]
-    post_height: 0.4500
-    post_radius: 0.0080
-    post_x_offset: 0.0600
-    shelf_depth: 0.1300
-    bay_1_origin_xyz: [0.0, 0.0, 0.1400]
-    bay_2_origin_xyz: [0.0, 0.0, 0.2950]
-    collision_box_origin_xyz: [0.0, 0.0, 0.2250]
-    collision_box_size: [0.1360, 0.2460, 0.4500]
+    origin_xyz: [-0.1000, 0.0, 0.1403]
+    depth: 0.1200
+    width: 0.2800
+    height: 0.4700
+    pillar_radius: 0.0100
+    pillar_x_offset: 0.0500
+    pillar_y_offset: 0.1200
+    bay_1_origin_xyz: [0.0, 0.0, 0.1755]
+    bay_2_origin_xyz: [0.0, 0.0, 0.3251]
+    top_plate_z_local: 0.4670
+    top_plate_z_footprint: 0.6603
+    portal_bridge_target_x_in_rack: 0.1951
+    collision_box_origin_xyz: [0.0, 0.0, 0.2350]
+    collision_box_size: [0.1200, 0.2800, 0.4700]
 
-  fixed_mast:
-    origin_xyz: [0.0150, 0.0, 0.0600]
-    pipe_height: 0.4500
-    pipe_radius: 0.0080
-    pipe_y_offset: 0.1150
-    pipe_x_offset: 0.0150
-    tunnel_clear_width: 0.2140
-    left_collision_origin_xyz: [0.0, 0.1150, 0.2250]
-    right_collision_origin_xyz: [0.0, -0.1150, 0.2250]
-    rail_collision_size: [0.0480, 0.0200, 0.4500]
-    top_plate_collision_origin_xyz: [-0.0820, 0.0, 0.4540]
-    top_plate_collision_size: [0.2160, 0.2500, 0.0080]
+  mast_rotator:
+    origin_xyz: [0.0951, 0.0, 0.1403]
+    disc_radius: 0.0550
+    pipe_height: 0.4650
+    pipe_radius: 0.0075
+    pipe_diamond_offset: 0.0280
+    leadscrew_length: 0.4070
+    leadscrew_radius: 0.0040
+    coupling_radius: 0.0125
+    coupling_length: 0.0250
+    pillow_block_size: [0.0360, 0.0360, 0.0250]
+    cap_bottom_z_footprint: 0.6503
+    cap_top_z_footprint: 0.6553
+    collision_box_origin_xyz: [0.0, 0.0, 0.2350]
+    collision_box_size: [0.0720, 0.0720, 0.4700]
 
   lift_carriage:
-    origin_xyz: [0.0, 0.0, 0.1400]
-    collision_box_origin_xyz: [0.0300, 0.0, -0.0210]
-    collision_box_size: [0.0420, 0.2420, 0.0120]
-
-  turntable:
-    origin_xyz: [0.0300, 0.0, -0.0100]
-    tray_main_origin_xyz: [-0.0020, 0.0, 0.0060]
-    tray_main_size: [0.1060, 0.1160, 0.0060]
-    tray_tongue_origin_xyz: [0.0630, 0.0, 0.0060]
-    tray_tongue_size: [0.0240, 0.0680, 0.0060]
-    collision_box_origin_xyz: [0.0100, 0.0, 0.0080]
-    collision_box_size: [0.1300, 0.1160, 0.0160]
-    stowed_box_center_x_m: 0.0550
-    extended_box_center_x_m: 0.2150
-    side_extended_box_center_y_m: 0.1750
+    origin_xyz: [0.0, 0.0, 0.1600]
+    plate_width: 0.1200
+    front_projection_from_pipe: 0.0835
+    tray_front_x: 0.1190
+    tray_rear_x: -0.0550
+    corner_chamfer_m: 0.0150
+    guide_sleeve_height: 0.0600
+    servo_td8120mg_size: [0.0405, 0.0205, 0.0400]
+    collision_box_origin_xyz: [0.0320, 0.0, 0.0]
+    collision_box_size: [0.1740, 0.1200, 0.0680]
+    stowed_box_center_x_m: 0.1700
+    extended_box_center_x_m: 0.2200
+    side_extended_box_center_y_m: 0.1400
 
   camera:
-    origin_xyz: [0.0450, 0.0, 0.0750]
+    origin_xyz: [0.0454, 0.0, 0.0320]
     optical_rpy: [-1.57079632679, 0.0, -1.57079632679]
-    collision_box_size: [0.0120, 0.0250, 0.0240]
+    collision_box_size: [0.0090, 0.0250, 0.0240]
 
   suction_head:
-    origin_xyz: [0.0, 0.0, 0.0360]
-    tcp_origin_xyz: [0.0630, 0.0, 0.0]
-    cup_radius: 0.0150
-    collision_box_origin_xyz: [0.0450, 0.0, 0.0]
-    collision_box_size: [0.0360, 0.1100, 0.0300]
+    origin_xyz: [0.0, 0.0, 0.0200]
+    tcp_origin_xyz: [0.0380, 0.0, 0.0]
+    cup_radius: 0.0125
+    cup_y_offset: 0.0520
+    rod_length: 0.1125
+    collision_box_origin_xyz: [0.0220, 0.0, 0.0]
+    collision_box_size: [0.0280, 0.1280, 0.0250]
+
+  lidar:
+    origin_xyz: [0.2229, 0.0, 0.1841]
+    scan_plane_z_footprint: 0.2341
+    top_z_footprint: 0.2438
+    shelf_origin_xyz: [0.2100, 0.0, 0.1378]
+    shelf_size: [0.1000, 0.0700, 0.0050]
+    gusset_size: [0.0700, 0.0060, 0.0700]
+    collision_box_origin_xyz: [-0.0128, 0.0, -0.0082]
+    collision_box_size: [0.0968, 0.0703, 0.0550]
 
 assumed_limits:
   wheels:
-    velocity: 10.0
+    velocity: 12.0
     effort: 5.0
     mu1: 1.0
     mu2: 1.0
-
   casters:
     mu1: 0.01
     mu2: 0.01
-
-  lift_joint:
-    lower: -0.0800
-    upper: 0.2500
-    velocity: 0.15
-    effort: 30.0
-    damping: 0.5
-    friction: 0.1
-
-  turntable_joint:
+  mast_rotation_joint:
     lower: -3.14159265
     upper: 3.14159265
     velocity: 1.5
-    effort: 6.0
+    effort: 10.0
     damping: 0.2
     friction: 0.05
-
+  lift_joint:
+    lower: -0.0020
+    upper: 0.2700
+    velocity: 0.25
+    effort: 120.0
+    damping: 0.5
+    friction: 0.1
   suction_slide_joint:
     lower: 0.0
-    upper: 0.1150
+    upper: 0.1450
     velocity: 0.20
     effort: 15.0
     damping: 0.3
     friction: 0.05
-
   imu:
-    origin_xyz: [0.0, 0.0, 0.0400]
+    origin_xyz: [0.0, 0.0, 0.0700]
