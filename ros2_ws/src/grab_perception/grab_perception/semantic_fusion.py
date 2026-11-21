@@ -435,6 +435,113 @@ def _match_calibrated_rack(
     return (snapped_short, target_long) if short_is_w else (target_long, snapped_short)
 
 
+def _fit_rack_rect(
+    comp_pts: np.ndarray,
+    cal: RackCalibration | None,
+    pad_m: float,
+) -> tuple[tuple[tuple[float, float], tuple[float, float], float], float] | None:
+    """Fit a rotated rectangle to post centroids and validate against rack dimensions."""
+    (cx, cy), (rw, rh), angle = cv2.minAreaRect(comp_pts.astype(np.float32))
+    if cal is not None:
+        snapped = _match_calibrated_rack(float(rw), float(rh), cal)
+        if snapped is None:
+            return None
+        final_w, final_h = snapped
+        err = abs(float(rw) - final_w) + abs(float(rh) - final_h)
+    else:
+        min_side, max_side = min(rw, rh), max(rw, rh)
+        if min_side < 0.25 or min_side > 1.50 or max_side < 0.40 or max_side > 5.0:
+            return None
+        final_w, final_h = float(rw) + 2.0 * pad_m, float(rh) + 2.0 * pad_m
+        err = float(min_side)
+    return (((cx, cy), (final_w, final_h), angle), err)
+
+
+def _split_merged_rack_cluster(
+    comp_pts: np.ndarray,
+    cal: RackCalibration | None,
+    eff_gap: float,
+    min_required: int,
+    pad_m: float,
+) -> list[tuple[tuple[float, float], tuple[float, float], float]]:
+    """Decompose an oversized merged post cluster into individual rack rectangles."""
+    if len(comp_pts) < 2 * min_required or _fit_rack_rect(comp_pts, cal, pad_m) is not None:
+        return []
+
+    width_budgets = (
+        [cal.width_m + cal.tolerance_m, 2.0 * cal.width_m + cal.tolerance_m]
+        if cal is not None
+        else [0.75, 1.50]
+    )
+    remaining = list(range(len(comp_pts)))
+    rects: list[tuple[tuple[float, float], tuple[float, float], float]] = []
+
+    while len(remaining) >= min_required:
+        rem_pts = comp_pts[remaining]
+        best: (
+            tuple[
+                tuple[float | int, float | int],
+                tuple[tuple[float, float], tuple[float, float], float],
+                list[int],
+            ]
+            | None
+        ) = None
+
+        for max_w in width_budgets:
+            for a in range(len(remaining)):
+                idx_a = remaining[a]
+                for b in range(a + 1, len(remaining)):
+                    idx_b = remaining[b]
+                    vec = comp_pts[idx_b] - comp_pts[idx_a]
+                    dist = float(np.hypot(vec[0], vec[1]))
+                    if dist < 0.20:
+                        continue
+                    u = vec / dist
+                    n = np.array([-u[1], u[0]], dtype=np.float64)
+                    s = rem_pts @ u
+                    t = rem_pts @ n
+
+                    for t0 in t:
+                        mask = (t >= t0 - 1e-6) & (t <= t0 + max_w + 1e-6)
+                        local_idx = np.nonzero(mask)[0]
+                        if len(local_idx) < min_required:
+                            continue
+                        order = np.argsort(s[local_idx])
+                        sorted_local = local_idx[order]
+                        sorted_s = s[sorted_local]
+
+                        run_start = 0
+                        for k in range(len(sorted_local)):
+                            is_end = (
+                                k == len(sorted_local) - 1
+                                or (sorted_s[k + 1] - sorted_s[k]) > eff_gap
+                            )
+                            if not is_end:
+                                continue
+                            if k - run_start + 1 >= min_required:
+                                run = [remaining[int(li)] for li in sorted_local[run_start:k + 1]]
+                                fit = _fit_rack_rect(comp_pts[run], cal, pad_m)
+                                if fit is not None:
+                                    rect, err = fit
+                                    score = (
+                                        (-err, len(run)) if cal is not None else (len(run), -err)
+                                    )
+                                    if best is None or score > best[0]:
+                                        best = (score, rect, run)
+                            run_start = k + 1
+
+            if best is not None:
+                break
+
+        if best is None:
+            break
+        rects.append(best[1])
+        used = set(best[2])
+        remaining = [idx for idx in remaining if idx not in used]
+
+    return rects
+
+
 def reconstruct_rack_rectangles(
     post_centroids: list[tuple[float, float]],
     confirmed_post_keys: set[tuple[int, int]] | None = None,
@@ -502,39 +609,35 @@ def reconstruct_rack_rectangles(
             if not confirmed:
                 continue
 
-        comp_pts = pts[comp_idx].astype(np.float32)
-        (cx, cy), (rw, rh), angle = cv2.minAreaRect(comp_pts)
-        if cal is not None:
-            snapped = _match_calibrated_rack(float(rw), float(rh), cal)
-            if snapped is None:
-                continue
-            final_w, final_h = snapped
+        comp_pts = pts[comp_idx]
+        fit = _fit_rack_rect(comp_pts, cal, pad_m)
+        if fit is not None:
+            rects = [fit[0]]
+        elif len(comp_pts) >= 2 * min_required:
+            rects = _split_merged_rack_cluster(comp_pts, cal, eff_gap, min_required, pad_m)
         else:
-            min_side, max_side = min(rw, rh), max(rw, rh)
-            if min_side < 0.25 or min_side > 1.50 or max_side < 0.40 or max_side > 5.0:
-                continue
-            final_w, final_h = float(rw) + 2.0 * pad_m, float(rh) + 2.0 * pad_m
-
-        expanded = ((cx, cy), (final_w, final_h), angle)
-        box = cv2.boxPoints(expanded)
-        gx_min = int(math.floor(float(np.min(box[:, 0])) / resolution))
-        gx_max = int(math.floor(float(np.max(box[:, 0])) / resolution))
-        gy_min = int(math.floor(float(np.min(box[:, 1])) / resolution))
-        gy_max = int(math.floor(float(np.max(box[:, 1])) / resolution))
-        w_cells = gx_max - gx_min + 1
-        h_cells = gy_max - gy_min + 1
-        if w_cells <= 0 or h_cells <= 0 or w_cells > 200 or h_cells > 200:
             continue
 
-        poly_px = np.column_stack([
-            (box[:, 0] / resolution) - gx_min,
-            (box[:, 1] / resolution) - gy_min,
-        ]).astype(np.int32)
-        raster = np.zeros((h_cells, w_cells), dtype=np.uint8)
-        cv2.fillConvexPoly(raster, poly_px, 1)
-        ys, xs = np.nonzero(raster)
-        for lx, ly in zip(xs, ys):
-            cells.add((gx_min + int(lx), gy_min + int(ly)))
+        for expanded in rects:
+            box = cv2.boxPoints(expanded)
+            gx_min = int(math.floor(float(np.min(box[:, 0])) / resolution))
+            gx_max = int(math.floor(float(np.max(box[:, 0])) / resolution))
+            gy_min = int(math.floor(float(np.min(box[:, 1])) / resolution))
+            gy_max = int(math.floor(float(np.max(box[:, 1])) / resolution))
+            w_cells = gx_max - gx_min + 1
+            h_cells = gy_max - gy_min + 1
+            if w_cells <= 0 or h_cells <= 0 or w_cells > 200 or h_cells > 200:
+                continue
+
+            poly_px = np.column_stack([
+                (box[:, 0] / resolution) - gx_min,
+                (box[:, 1] / resolution) - gy_min,
+            ]).astype(np.int32)
+            raster = np.zeros((h_cells, w_cells), dtype=np.uint8)
+            cv2.fillConvexPoly(raster, poly_px, 1)
+            ys, xs = np.nonzero(raster)
+            for lx, ly in zip(xs, ys):
+                cells.add((gx_min + int(lx), gy_min + int(ly)))
 
     return cells
 

@@ -20,6 +20,7 @@
 
 """Unit tests for camera + LiDAR semantic obstacle fusion and keepout export."""
 
+import math
 import os
 
 import cv2
@@ -289,3 +290,61 @@ def test_calibrated_rack_dimensions_snap_and_filter_clutter():
     ys = [gy for _, gy in cells]
     assert 34 <= (max(xs) - min(xs) + 1) <= 38
     assert 8 <= (max(ys) - min(ys) + 1) <= 11
+
+
+def _rack_posts(cx: float, cy: float, yaw: float) -> list[tuple[float, float]]:
+    """Return the 6 post centroids for a 1.80 m x 0.45 m warehouse rack."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    local = (
+        (-0.88, 0.205), (-0.88, -0.205),
+        (0.0, 0.205), (0.0, -0.205),
+        (0.88, 0.205), (0.88, -0.205),
+    )
+    return [(cx + px * c - py * s, cy + px * s + py * c) for px, py in local]
+
+
+def test_l_corner_perpendicular_racks_split() -> None:
+    """Merged perpendicular L-corner racks split into two separate keepout rectangles."""
+    from grab_perception.semantic_fusion import RackCalibration, reconstruct_rack_rectangles
+
+    res = 0.05
+    cal = RackCalibration(width_m=0.45, length_m=1.80)
+    posts = _rack_posts(6.4, 4.4, math.pi / 2.0) + _rack_posts(8.2, 6.2, 0.0)
+    cells = reconstruct_rack_rectangles(
+        posts, resolution=res, require_camera_confirmation=False, calibration=cal
+    )
+    assert (int(math.floor(6.4 / res)), int(math.floor(4.4 / res))) in cells
+    assert (int(math.floor(8.2 / res)), int(math.floor(6.2 / res))) in cells
+    assert (int(math.floor(7.5 / res)), int(math.floor(4.4 / res))) not in cells
+
+
+def test_angled_l_corner_racks_split() -> None:
+    """Merged angled L-corner racks (25 deg and 115 deg, ~0.75 m corner gap) split cleanly."""
+    from grab_perception.semantic_fusion import RackCalibration, reconstruct_rack_rectangles
+
+    res = 0.05
+    cal = RackCalibration(width_m=0.45, length_m=1.80)
+    posts = (
+        _rack_posts(2.0, 2.0, math.radians(25.0))
+        + _rack_posts(3.05, 3.95, math.radians(115.0))
+    )
+    cells = reconstruct_rack_rectangles(
+        posts, resolution=res, require_camera_confirmation=False, calibration=cal
+    )
+    assert (int(math.floor(2.0 / res)), int(math.floor(2.0 / res))) in cells
+    assert (int(math.floor(3.05 / res)), int(math.floor(3.95 / res))) in cells
+
+
+def test_scattered_non_rack_clutter_rejected() -> None:
+    """A 10-post irregular clutter component yields no reconstructed rack cells."""
+    from grab_perception.semantic_fusion import RackCalibration, reconstruct_rack_rectangles
+
+    cal = RackCalibration(width_m=0.45, length_m=1.80)
+    clutter = [
+        (1.00, 1.00), (1.35, 1.12), (1.62, 1.40), (1.22, 1.55), (1.80, 1.15),
+        (1.48, 1.82), (1.10, 1.92), (1.90, 1.65), (1.55, 1.05), (1.72, 1.95),
+    ]
+    cells = reconstruct_rack_rectangles(
+        clutter, resolution=0.05, require_camera_confirmation=False, calibration=cal
+    )
+    assert cells == set()

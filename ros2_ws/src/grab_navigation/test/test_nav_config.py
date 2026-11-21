@@ -51,6 +51,7 @@ def test_required_assets_exist() -> None:
         os.path.join(pkg_share, 'maps', 'warehouse_playground_map.yaml'),
         os.path.join(pkg_share, 'maps', 'warehouse_playground_map.pgm'),
         os.path.join(pkg_share, 'rviz', 'nav2.rviz'),
+        os.path.join(pkg_share, 'launch', 'localization.launch.py'),
         os.path.join(pkg_share, 'launch', 'mapping.launch.py'),
         os.path.join(pkg_share, 'launch', 'navigation.launch.py'),
         os.path.join(pkg_share, 'launch', 'slam_navigation.launch.py'),
@@ -96,6 +97,9 @@ def test_nav2_params_yaml() -> None:
     assert amcl['initial_pose']['x'] == 0.0
     assert amcl['initial_pose']['y'] == 0.0
     assert amcl['initial_pose']['yaw'] == 0.0
+    assert abs((amcl['z_hit'] + amcl['z_short'] + amcl['z_max'] + amcl['z_rand']) - 1.0) < 1e-6
+    assert amcl['recovery_alpha_slow'] > 0.0
+    assert amcl['recovery_alpha_fast'] > 0.0
 
     assert data['bt_navigator']['ros__parameters']['robot_base_frame'] == 'base_footprint'
     assert data['behavior_server']['ros__parameters']['robot_base_frame'] == 'base_footprint'
@@ -464,3 +468,49 @@ def test_navigation_launch_staggered_lifecycle_managers() -> None:
     assert periods['lifecycle_manager_localization'] > 0.0
     assert periods['lifecycle_manager_costmap_filters'] > periods['lifecycle_manager_localization']
     assert periods['lifecycle_manager_navigation'] > periods['lifecycle_manager_costmap_filters']
+
+
+def test_localization_launch_structure() -> None:
+    """Verify localization.launch.py declares required args and starts only localization nodes."""
+    pkg_share = get_package_share_directory('grab_navigation')
+    launch_path = os.path.join(pkg_share, 'launch', 'localization.launch.py')
+    spec = importlib.util.spec_from_file_location('_grab_loc_launch_test', launch_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ld = mod.generate_launch_description()
+
+    declared_args = set()
+    node_names = set()
+    timer_nodes = {}
+    for entity in ld.entities:
+        if isinstance(entity, DeclareLaunchArgument):
+            declared_args.add(entity.name)
+        elif isinstance(entity, Node):
+            name = getattr(entity, '_Node__node_name', None)
+            if isinstance(name, str) and name:
+                node_names.add(name)
+        elif isinstance(entity, TimerAction):
+            for action in entity.actions:
+                if isinstance(action, Node):
+                    name = getattr(action, '_Node__node_name', None)
+                    if isinstance(name, str) and name:
+                        timer_nodes[name] = entity.period
+
+    for arg in (
+        'map',
+        'params_file',
+        'initial_pose_x',
+        'initial_pose_y',
+        'initial_pose_yaw',
+        'rviz',
+    ):
+        assert arg in declared_args
+
+    assert 'map_server' in node_names
+    assert 'amcl' in node_names
+    assert 'lifecycle_manager_localization' in timer_nodes
+    assert timer_nodes['lifecycle_manager_localization'] > 0.0
+    assert 'planner_server' not in node_names
+    assert 'controller_server' not in node_names
+    assert 'planner_server' not in timer_nodes
+    assert 'controller_server' not in timer_nodes
