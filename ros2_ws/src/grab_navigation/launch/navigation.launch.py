@@ -39,6 +39,9 @@ def generate_launch_description():
     default_keepout_mask = os.path.join(nav_share, 'maps', 'slam_generated_map_keepout.yaml')
     default_params = os.path.join(nav_share, 'config', 'nav2_params.yaml')
     default_lattice = os.path.join(nav_share, 'config', 'manhattan_90deg_lattice.json')
+    default_nav_to_pose_bt = os.path.join(
+        nav_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml'
+    )
     default_rviz = os.path.join(nav_share, 'rviz', 'nav2.rviz')
 
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -87,6 +90,9 @@ def generate_launch_description():
                     use_keepout
                 ),
                 'planner_server.ros__parameters.GridBased.lattice_filepath': default_lattice,
+                'bt_navigator.ros__parameters.default_nav_to_pose_bt_xml': (
+                    default_nav_to_pose_bt
+                ),
             },
             convert_types=True,
         ),

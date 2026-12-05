@@ -156,6 +156,7 @@ def test_launch_files_syntax_and_declarations() -> None:
             assert 'playground.launch.py' in string_literals
             assert 'navigation.launch.py' in string_literals
             assert 'slam_navigation.launch.py' in string_literals
+            assert 'dynamic_obstacles' in string_literals
 
 
 def _eval_declared_defaults(launch_path: str, overrides: dict[str, str]) -> dict[str, str]:
@@ -197,6 +198,10 @@ def test_bringup_qr_and_mission_defaults() -> None:
 
     pi_with_cam = _eval_declared_defaults(pi_nav_launch, {'use_camera': 'true'})
     assert pi_with_cam['use_qr_decoder'] == 'true'
+
+    sim_mission_launch = os.path.join(pkg_share, 'launch', 'sim_full_mission.launch.py')
+    sim_default = _eval_declared_defaults(sim_mission_launch, {})
+    assert sim_default['dynamic_obstacles'] == 'false'
 
 
 def test_mission_waypoints_yaml_integration() -> None:

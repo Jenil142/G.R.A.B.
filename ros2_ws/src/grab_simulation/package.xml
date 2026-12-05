@@ -11,6 +11,7 @@
 
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>diff_drive_controller</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>grab_description</exec_depend>
   <exec_depend>grab_same_bom_description</exec_depend>
   <exec_depend>grab_usd_description</exec_depend>
@@ -19,6 +20,7 @@
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rclpy</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>ros_gz_sim</exec_depend>

@@ -11,6 +11,11 @@ endif()
 find_package(ament_cmake REQUIRED)
 
 install(
+  PROGRAMS scripts/dynamic_obstacle_patrol.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
   DIRECTORY config launch models rviz scripts worlds
   DESTINATION share/${PROJECT_NAME}
 )

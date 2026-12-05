@@ -59,7 +59,7 @@ install(
 )
 
 install(
-  DIRECTORY config launch maps rviz scripts
+  DIRECTORY behavior_trees config launch maps rviz scripts
   DESTINATION share/${PROJECT_NAME}
 )
 

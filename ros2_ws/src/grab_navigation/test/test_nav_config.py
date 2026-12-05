@@ -25,6 +25,7 @@ import importlib.util
 import json
 import math
 import os
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext
@@ -42,6 +43,7 @@ def test_required_assets_exist() -> None:
     """Verify all navigation config, map, RViz, script, and launch files exist."""
     pkg_share = get_package_share_directory('grab_navigation')
     expected_paths = [
+        os.path.join(pkg_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml'),
         os.path.join(pkg_share, 'config', 'slam_params.yaml'),
         os.path.join(pkg_share, 'config', 'nav2_params.yaml'),
         os.path.join(pkg_share, 'config', 'manhattan_90deg_lattice.json'),
@@ -106,7 +108,24 @@ def test_nav2_params_yaml() -> None:
 
     assert data['bt_navigator']['ros__parameters']['robot_base_frame'] == 'base_footprint'
     assert data['behavior_server']['ros__parameters']['robot_base_frame'] == 'base_footprint'
-    assert data['collision_monitor']['ros__parameters']['base_frame_id'] == 'base_footprint'
+    cm = data['collision_monitor']['ros__parameters']
+    assert cm['base_frame_id'] == 'base_footprint'
+    assert cm['scan']['enabled'] is True
+    assert 'PolygonSlow' in cm['polygons']
+    assert 'FootprintApproach' in cm['polygons']
+    assert cm['PolygonSlow']['action_type'] == 'slowdown'
+    assert abs(cm['PolygonSlow']['slowdown_ratio'] - 0.45) < 1e-6
+    assert cm['PolygonSlow']['min_points'] == 4
+    assert cm['PolygonSlow']['visualize'] is True
+    assert cm['FootprintApproach']['min_points'] == 4
+    assert cm['FootprintApproach']['visualize'] is True
+
+    bt_path = os.path.join(pkg_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml')
+    bt_root = ET.parse(bt_path).getroot()
+    rate_ctrl = bt_root.find(".//RateController[@name='RateControllerComputePathToPose']")
+    assert rate_ctrl is not None
+    assert abs(float(rate_ctrl.attrib['hz']) - 2.0) < 1e-6
+    assert rate_ctrl.find('.//ValidatePath') is not None
 
     stamped_servers = [
         'controller_server',
@@ -170,6 +189,8 @@ def test_nav2_params_yaml() -> None:
     assert abs(global_cm['inflation_layer']['inflation_radius'] - 0.35) < 1e-6
     assert global_cm['rolling_window'] is False
     assert global_cm['track_unknown_space'] is True
+    assert abs(local_cm['obstacle_layer']['scan']['raytrace_max_range'] - 4.5) < 1e-6
+    assert abs(global_cm['obstacle_layer']['scan']['raytrace_max_range'] - 4.5) < 1e-6
     assert global_cm['static_layer']['map_topic'] == '/map'
     assert global_cm['static_layer']['subscribe_to_updates'] is True
     assert global_cm['static_layer']['map_subscribe_transient_local'] is True
@@ -424,6 +445,9 @@ def test_rewritten_yaml_overrides() -> None:
     expected_map = os.path.join(pkg_share, 'maps', 'slam_generated_map.yaml')
     expected_mask = os.path.join(pkg_share, 'maps', 'slam_generated_map_keepout.yaml')
     expected_lattice = os.path.join(pkg_share, 'config', 'manhattan_90deg_lattice.json')
+    expected_bt = os.path.join(
+        pkg_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml'
+    )
     legacy_map = os.path.join(pkg_share, 'maps', 'warehouse_playground_map.yaml')
 
     default_data, nav_nodes = _eval_launch_rewritten_yaml(nav_launch, {})
@@ -435,6 +459,8 @@ def test_rewritten_yaml_overrides() -> None:
         default_data['planner_server']['ros__parameters']['GridBased']['lattice_filepath']
     )
     assert isinstance(lattice_file, str) and lattice_file == expected_lattice
+    bt_file = default_data['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']
+    assert isinstance(bt_file, str) and bt_file == expected_bt
 
     amcl_pose = default_data['amcl']['ros__parameters']['initial_pose']
     assert isinstance(amcl_pose['x'], float) and amcl_pose['x'] == 0.0
@@ -480,6 +506,8 @@ def test_rewritten_yaml_overrides() -> None:
         ['keepout_filter']['enabled']
     )
     assert isinstance(slam_global_en, bool) and slam_global_en is False
+    slam_bt_file = slam_data['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']
+    assert isinstance(slam_bt_file, str) and slam_bt_file == expected_bt
 
 
 def test_navigation_launch_staggered_lifecycle_managers() -> None:

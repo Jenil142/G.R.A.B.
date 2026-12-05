@@ -225,6 +225,63 @@ def _launch_robot_and_controllers(
     return actions
 
 
+def _launch_dynamic_obstacles(context, models_dir):
+    """Spawn patrolling dynamic AMR obstacles, bridge cmd_vel, and start patrol node."""
+    enabled = LaunchConfiguration('dynamic_obstacles').perform(context).strip().lower() == 'true'
+    if not enabled:
+        return []
+
+    template_path = os.path.join(models_dir, 'dynamic_amr_obstacle', 'model.sdf')
+    with open(template_path, 'r', encoding='utf-8') as f:
+        template_sdf = f.read()
+
+    bots = [
+        ('dynamic_bot_1', '/dynamic_bot_1/cmd_vel', '-3.0', '-0.9', '0.23'),
+        ('dynamic_bot_2', '/dynamic_bot_2/cmd_vel', '0.0', '0.9', '0.23'),
+    ]
+
+    actions = []
+    bridge_args = []
+    for name, topic, bx, by, bz in bots:
+        bot_sdf = template_sdf.replace('dynamic_amr_obstacle', name).replace('__TOPIC__', topic)
+        actions.append(
+            Node(
+                package='ros_gz_sim',
+                executable='create',
+                arguments=[
+                    '-name', name,
+                    '-string', bot_sdf,
+                    '-x', bx,
+                    '-y', by,
+                    '-z', bz,
+                ],
+                output='screen',
+            )
+        )
+        bridge_args.append(f'{topic}@geometry_msgs/msg/Twist]gz.msgs.Twist')
+
+    actions.append(
+        Node(
+            package='ros_gz_bridge',
+            executable='parameter_bridge',
+            name='dynamic_obstacles_bridge',
+            arguments=bridge_args,
+            parameters=[{'use_sim_time': True}],
+            output='screen',
+        )
+    )
+    actions.append(
+        Node(
+            package='grab_simulation',
+            executable='dynamic_obstacle_patrol.py',
+            name='dynamic_obstacle_patrol',
+            parameters=[{'use_sim_time': True}],
+            output='screen',
+        )
+    )
+    return actions
+
+
 def generate_launch_description():
     """Generate launch description for Gazebo Sim, robot spawn, controllers, bridge, and RViz."""
     usd_desc_share = get_package_share_directory('grab_usd_description')
@@ -294,6 +351,11 @@ def generate_launch_description():
             description='Include optional IMU link and Gazebo IMU sensor.',
         ),
         DeclareLaunchArgument(
+            'dynamic_obstacles',
+            default_value='false',
+            description='Spawn patrolling dynamic AMR obstacles in warehouse aisles.',
+        ),
+        DeclareLaunchArgument(
             'world',
             default_value='warehouse.sdf',
             description='SDF world filename inside worlds/ or an absolute path.',
@@ -309,6 +371,10 @@ def generate_launch_description():
         OpaqueFunction(
             function=_launch_robot_and_controllers,
             args=[sim_share, usd_desc_share, same_bom_desc_share, legacy_desc_share],
+        ),
+        OpaqueFunction(
+            function=_launch_dynamic_obstacles,
+            args=[models_dir],
         ),
         bridge,
         rviz2,

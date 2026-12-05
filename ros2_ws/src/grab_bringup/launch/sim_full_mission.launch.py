@@ -54,6 +54,7 @@ def generate_launch_description():
     headless = LaunchConfiguration('headless')
     rviz = LaunchConfiguration('rviz')
     enable_imu = LaunchConfiguration('enable_imu')
+    dynamic_obstacles = LaunchConfiguration('dynamic_obstacles')
     map_yaml = LaunchConfiguration('map')
     keepout_mask = LaunchConfiguration('keepout_mask')
     use_keepout = LaunchConfiguration('use_keepout')
@@ -81,6 +82,7 @@ def generate_launch_description():
                     'headless': headless,
                     'rviz': 'false',
                     'enable_imu': enable_imu,
+                    'dynamic_obstacles': dynamic_obstacles,
                 }.items(),
             ),
         ],
@@ -101,6 +103,7 @@ def generate_launch_description():
                     'headless': headless,
                     'rviz': 'false',
                     'enable_imu': enable_imu,
+                    'dynamic_obstacles': dynamic_obstacles,
                 }.items(),
             ),
         ],
@@ -194,6 +197,11 @@ def generate_launch_description():
             'enable_imu',
             default_value='false',
             description='Include optional IMU link and Gazebo IMU sensor.',
+        ),
+        DeclareLaunchArgument(
+            'dynamic_obstacles',
+            default_value='false',
+            description='Spawn patrolling dynamic AMR obstacles in warehouse aisles.',
         ),
         DeclareLaunchArgument(
             'map',

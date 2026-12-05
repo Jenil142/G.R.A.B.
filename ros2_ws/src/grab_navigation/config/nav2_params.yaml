@@ -57,7 +57,7 @@ bt_navigator:
     default_cancel_timeout: 50
     wait_for_service_timeout: 5000
     introspection_mode: "disabled"
-    default_nav_to_pose_bt_xml: "/home/jenil/GRAB/install/nav2_bt_navigator/share/nav2_bt_navigator/behavior_trees/navigate_w_recovery_and_replanning_only_if_path_becomes_invalid.xml"
+    default_nav_to_pose_bt_xml: "/home/jenil/GRAB-ROBOT/ros2_ws/install/grab_navigation/share/grab_navigation/behavior_trees/navigate_90deg_dynamic_avoidance.xml"
     navigators: ["navigate_to_pose", "navigate_through_poses"]
     navigate_to_pose:
       plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
@@ -188,7 +188,7 @@ local_costmap:
           clearing: true
           marking: true
           data_type: "LaserScan"
-          raytrace_max_range: 4.0
+          raytrace_max_range: 4.5
           raytrace_min_range: 0.25
           obstacle_max_range: 3.5
           obstacle_min_range: 0.25
@@ -243,7 +243,7 @@ global_costmap:
           clearing: true
           marking: true
           data_type: "LaserScan"
-          raytrace_max_range: 4.0
+          raytrace_max_range: 4.5
           raytrace_min_range: 0.25
           obstacle_max_range: 3.5
           obstacle_min_range: 0.25
@@ -393,15 +393,24 @@ collision_monitor:
     source_timeout: 1.0
     base_shift_correction: true
     stop_pub_timeout: 2.0
-    polygons: ["FootprintApproach"]
+    polygons: ["PolygonSlow", "FootprintApproach"]
+    PolygonSlow:
+      type: "polygon"
+      points: "[[0.58, 0.24], [0.58, -0.24], [0.26, -0.24], [0.26, 0.24]]"
+      action_type: "slowdown"
+      slowdown_ratio: 0.45
+      min_points: 4
+      visualize: true
+      polygon_pub_topic: "polygon_slowdown"
+      enabled: true
     FootprintApproach:
       type: "polygon"
       action_type: "approach"
       footprint_topic: "local_costmap/published_footprint"
       time_before_collision: 1.0
       simulation_time_step: 0.1
-      min_points: 6
-      visualize: false
+      min_points: 4
+      visualize: true
       enabled: true
     observation_sources: ["scan"]
     scan:
@@ -409,4 +418,4 @@ collision_monitor:
       topic: "/scan"
       min_height: 0.10
       max_height: 2.0
-      enabled: false
+      enabled: true

@@ -21,11 +21,15 @@
 """Tests for grab_simulation SDF validity, YAML configs, and launch/RViz assets."""
 
 import ast
+import importlib.util
 import os
 import subprocess
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 import cv2
+from launch import LaunchContext
+from launch.actions import DeclareLaunchArgument
 import yaml
 
 
@@ -41,6 +45,9 @@ def test_required_assets_exist() -> None:
         os.path.join(pkg_share, 'models', 'qr_box', 'model.config'),
         os.path.join(pkg_share, 'models', 'qr_box', 'model.sdf'),
         os.path.join(pkg_share, 'models', 'qr_box', 'materials', 'textures', 'real_qrcode.png'),
+        os.path.join(pkg_share, 'models', 'dynamic_amr_obstacle', 'model.config'),
+        os.path.join(pkg_share, 'models', 'dynamic_amr_obstacle', 'model.sdf'),
+        os.path.join(pkg_share, 'scripts', 'dynamic_obstacle_patrol.py'),
         os.path.join(pkg_share, 'rviz', 'sim.rviz'),
         os.path.join(pkg_share, 'launch', 'sim.launch.py'),
     ]
@@ -58,6 +65,7 @@ def test_warehouse_sdf_valid() -> None:
 
     for sdf_file in [
         os.path.join(models_dir, 'qr_box', 'model.sdf'),
+        os.path.join(models_dir, 'dynamic_amr_obstacle', 'model.sdf'),
         os.path.join(pkg_share, 'worlds', 'warehouse.sdf'),
     ]:
         res = subprocess.run(
@@ -214,3 +222,73 @@ def test_playground_unique_qr_codes_and_aisles() -> None:
 
     for rack_name, count in counts_by_rack.items():
         assert count >= 3, f'Rack {rack_name} has only {count} boxes (expected >= 3)'
+
+
+def test_dynamic_amr_obstacle_sdf_and_patrol_logic() -> None:
+    """Verify dynamic AMR obstacle SDF structure, patrol velocity math, and launch args."""
+    pkg_share = get_package_share_directory('grab_simulation')
+    sdf_path = os.path.join(pkg_share, 'models', 'dynamic_amr_obstacle', 'model.sdf')
+    root = ET.parse(sdf_path).getroot()
+
+    mass_el = root.find('.//inertial/mass')
+    assert mass_el is not None and abs(float(mass_el.text) - 40.0) < 1e-6
+    box_size = root.find('.//collision/geometry/box/size')
+    assert box_size is not None and box_size.text.strip() == '0.38 0.30 0.45'
+    mu = root.find('.//collision/surface/friction/ode/mu')
+    mu2 = root.find('.//collision/surface/friction/ode/mu2')
+    assert mu is not None and abs(float(mu.text)) < 1e-6
+    assert mu2 is not None and abs(float(mu2.text)) < 1e-6
+
+    plugin = root.find('.//model/plugin')
+    assert plugin is not None
+    assert plugin.attrib['filename'] == 'gz-sim-velocity-control-system'
+    assert plugin.attrib['name'] == 'gz::sim::systems::VelocityControl'
+    topic_el = plugin.find('topic')
+    assert topic_el is not None and topic_el.text.strip() == '__TOPIC__'
+
+    script_path = os.path.join(pkg_share, 'scripts', 'dynamic_obstacle_patrol.py')
+    spec = importlib.util.spec_from_file_location('_dynamic_patrol_test', script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    vel = mod.compute_patrol_velocity
+    assert abs(vel(0.0, 0.30, 6.0, 1.0, 0.0) - 0.30) < 1e-9
+    assert abs(vel(5.9, 0.30, 6.0, 1.0, 0.0) - 0.30) < 1e-9
+    assert abs(vel(6.0, 0.30, 6.0, 1.0, 0.0)) < 1e-9
+    assert abs(vel(6.5, 0.30, 6.0, 1.0, 0.0)) < 1e-9
+    assert abs(vel(7.0, 0.30, 6.0, 1.0, 0.0) + 0.30) < 1e-9
+    assert abs(vel(12.9, 0.30, 6.0, 1.0, 0.0) + 0.30) < 1e-9
+    assert abs(vel(13.0, 0.30, 6.0, 1.0, 0.0)) < 1e-9
+    assert abs(vel(14.0, 0.30, 6.0, 1.0, 0.0) - 0.30) < 1e-9
+
+    assert abs(vel(0.0, 0.30, 6.0, 1.0, 7.0) + 0.30) < 1e-9
+    assert abs(vel(6.5, 0.30, 6.0, 1.0, 7.0)) < 1e-9
+    assert abs(vel(7.0, 0.30, 6.0, 1.0, 7.0) - 0.30) < 1e-9
+    assert abs(vel(13.5, 0.30, 6.0, 1.0, 7.0)) < 1e-9
+
+    for launch_name in ('sim.launch.py', 'playground.launch.py'):
+        launch_path = os.path.join(pkg_share, 'launch', launch_name)
+        lspec = importlib.util.spec_from_file_location(f'_sim_launch_{launch_name}', launch_path)
+        lmod = importlib.util.module_from_spec(lspec)
+        lspec.loader.exec_module(lmod)
+        ld = lmod.generate_launch_description()
+        ctx = LaunchContext()
+        for entity in ld.entities:
+            if isinstance(entity, DeclareLaunchArgument):
+                entity.execute(ctx)
+        assert ctx.launch_configurations['dynamic_obstacles'] == 'false'
+
+    sim_path = os.path.join(pkg_share, 'launch', 'sim.launch.py')
+    sspec = importlib.util.spec_from_file_location('_sim_dyn_obs_test', sim_path)
+    smod = importlib.util.module_from_spec(sspec)
+    sspec.loader.exec_module(smod)
+
+    models_dir = os.path.join(pkg_share, 'models')
+    ctx_off = LaunchContext()
+    ctx_off.launch_configurations['dynamic_obstacles'] = 'false'
+    assert smod._launch_dynamic_obstacles(ctx_off, models_dir) == []
+
+    ctx_on = LaunchContext()
+    ctx_on.launch_configurations['dynamic_obstacles'] = 'true'
+    actions = smod._launch_dynamic_obstacles(ctx_on, models_dir)
+    assert len(actions) == 4
