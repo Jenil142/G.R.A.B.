@@ -90,7 +90,9 @@ STYLES = {
 }
 
 
-def make_rack_sdf(name: str, cx: float, cy: float, yaw: float, style_key: str, rng: random.Random) -> str:
+def make_rack_sdf(
+    name: str, cx: float, cy: float, yaw: float, style_key: str, rng: random.Random
+) -> str:
     """Emit a 1.80 m x 0.45 m x 0.85 m legged industrial rack with 6 steel posts and 3 shelves."""
     st = STYLES[style_key]
     posts = [
@@ -294,7 +296,9 @@ def main() -> None:
           <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
         </collision>
         <visual name="visual">
-          <geometry><plane><normal>0 0 1</normal><size>{ARENA_LX} {ARENA_LY}</size></plane></geometry>
+          <geometry>
+            <plane><normal>0 0 1</normal><size>{ARENA_LX} {ARENA_LY}</size></plane>
+          </geometry>
           <material>
             <ambient>0.74 0.75 0.77 1</ambient>
             <diffuse>0.82 0.83 0.85 1</diffuse>
@@ -311,7 +315,10 @@ def main() -> None:
     os.makedirs(os.path.dirname(OUT_SDF), exist_ok=True)
     with open(OUT_SDF, 'w') as f:
         f.write(sdf)
-    print(f'Generated {OUT_SDF} ({ARENA_LX}m x {ARENA_LY}m, {len(RACK_SPECS)} racks, {len(COLUMNS)} columns)')
+    print(
+        f'Generated {OUT_SDF} ({ARENA_LX}m x {ARENA_LY}m, '
+        f'{len(RACK_SPECS)} racks, {len(COLUMNS)} columns)'
+    )
 
 
 if __name__ == '__main__':

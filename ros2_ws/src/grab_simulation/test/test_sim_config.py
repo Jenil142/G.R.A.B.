@@ -34,6 +34,8 @@ def test_required_assets_exist() -> None:
     pkg_share = get_package_share_directory('grab_simulation')
     expected_paths = [
         os.path.join(pkg_share, 'config', 'controllers.yaml'),
+        os.path.join(pkg_share, 'config', 'same_bom_controllers.yaml'),
+        os.path.join(pkg_share, 'config', 'usd_controllers.yaml'),
         os.path.join(pkg_share, 'config', 'gz_bridge.yaml'),
         os.path.join(pkg_share, 'worlds', 'warehouse.sdf'),
         os.path.join(pkg_share, 'models', 'qr_box', 'model.config'),
@@ -68,10 +70,10 @@ def test_warehouse_sdf_valid() -> None:
         assert res.returncode == 0, f'gz sdf -k failed for {sdf_file}:\n{res.stdout}\n{res.stderr}'
 
 
-def test_controllers_yaml() -> None:
-    """Verify controller_manager, diff_drive_controller, and manipulator_controller params."""
+def _assert_controllers_yaml(filename: str, expected_wheel_separation: float) -> None:
+    """Assert controller_manager, diff_drive, and manipulator params for a controller YAML."""
     pkg_share = get_package_share_directory('grab_simulation')
-    with open(os.path.join(pkg_share, 'config', 'controllers.yaml'), 'r') as f:
+    with open(os.path.join(pkg_share, 'config', filename), 'r') as f:
         data = yaml.safe_load(f)
 
     cm = data['controller_manager']['ros__parameters']
@@ -87,7 +89,7 @@ def test_controllers_yaml() -> None:
     dd = data['diff_drive_controller']['ros__parameters']
     assert dd['left_wheel_names'] == ['left_wheel_joint']
     assert dd['right_wheel_names'] == ['right_wheel_joint']
-    assert abs(dd['wheel_separation'] - 0.1611) < 1e-6
+    assert abs(dd['wheel_separation'] - expected_wheel_separation) < 1e-6
     assert abs(dd['wheel_radius'] - 0.0500) < 1e-6
     assert dd['odom_frame_id'] == 'odom'
     assert dd['base_frame_id'] == 'base_footprint'
@@ -98,6 +100,21 @@ def test_controllers_yaml() -> None:
     assert mc['joints'] == ['mast_rotation_joint', 'lift_joint', 'suction_slide_joint']
     assert mc['command_interfaces'] == ['position']
     assert mc['state_interfaces'] == ['position', 'velocity']
+
+
+def test_controllers_yaml() -> None:
+    """Verify controller_manager, diff_drive_controller, and manipulator_controller params."""
+    _assert_controllers_yaml('controllers.yaml', 0.1611)
+
+
+def test_same_bom_controllers_yaml() -> None:
+    """Verify same_bom_controllers.yaml matches same_bom_dimensions and controller names."""
+    _assert_controllers_yaml('same_bom_controllers.yaml', 0.2510)
+
+
+def test_usd_controllers_yaml() -> None:
+    """Verify usd_controllers.yaml matches USD wheel separation and controller names."""
+    _assert_controllers_yaml('usd_controllers.yaml', 0.24402)
 
 
 def test_gz_bridge_yaml_and_rviz() -> None:

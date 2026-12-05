@@ -1,0 +1,449 @@
+<?xml version="1.0"?>
+<robot name="grab_usd_robot">
+  <link name="base_footprint"/>
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 0.05" rpy="0 0 0"/>
+  </joint>
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.01952922 -0.00083553 0.08800935" rpy="0 0 0"/>
+      <mass value="9.54065228"/>
+      <inertia ixx="0.252286606" ixy="-0.0003979817" ixz="0.0282076174" iyy="0.2799879521" iyz="-0.0007990311" izz="0.1972222636"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/base_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="-0.00107763 0.00003377 0.0563001" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.31999999 0.30000001 0.14"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.14357321 -0.12746401 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.14357321 0.12753599 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.05857321 0.12753599 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.05857321 -0.12746401 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.10107321 0.00003599 0.5763001" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.12 0.28 0.006"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.12107321 0.00003599 0.28176034" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.16 0.28 0.006"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.12107321 0.00003599 0.43139625" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.16 0.28 0.006"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.15945596"/>
+      <inertia ixx="0.0001339774" ixy="0" ixz="0" iyy="0.0002502943" iyz="0" izz="0.0001339774"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/left_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.026"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.15945596"/>
+      <inertia ixx="0.0001339774" ixy="0" ixz="0" iyy="0.0002502943" iyz="0" izz="0.0001339774"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/right_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.026"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="mast_rotator_link">
+    <inertial>
+      <origin xyz="0.00000958 0.00000605 0.10773686" rpy="0 0 0"/>
+      <mass value="1.47044468"/>
+      <inertia ixx="0.029683884" ixy="0.0000000007" ixz="0.0000011792" iyy="0.0296838825" iyz="-0.000001782" izz="0.0013981387"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/mast_rotator_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.2295" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.0753 0.0753 0.45899999"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0.0237499" rpy="0 0 0.78539831"/>
+      <geometry>
+        <box size="0.0573 0.0573 0.0495"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="lift_carriage_link">
+    <inertial>
+      <origin xyz="0.03374236 0.00002519 -0.01071038" rpy="0 0 0"/>
+      <mass value="0.35487881"/>
+      <inertia ixx="0.0007872385" ixy="0.0000000411" ixz="0.000067508" iyy="0.0006250129" iyz="-0.0000000335" izz="0.0012476734"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/lift_carriage_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0.03375 0.00003377 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.17749999 0.12 0.054"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0975 0 -0.025" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.115 0.148 0.004"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="suction_head_link">
+    <inertial>
+      <origin xyz="-0.015 0 0" rpy="0 0 0"/>
+      <mass value="0.12"/>
+      <inertia ixx="0.00016301" ixy="0" ixz="0" iyy="0.00020276" iyz="0" izz="0.00035225"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/suction_head_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0.012 0.05 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.026 0.026"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.012 -0.05 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.026 0.026"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="caster_front_left_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_left_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="caster_front_left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_left_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.011" length="0.014"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="caster_front_right_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_right_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="caster_front_right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_right_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.011" length="0.014"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="caster_rear_left_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_left_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="caster_rear_left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_left_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.011" length="0.014"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="caster_rear_right_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_right_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="caster_rear_right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_right_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.011" length="0.014"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="imu_link"/>
+  <link name="laser_frame"/>
+  <link name="rear_rack_bay_1_frame"/>
+  <link name="rear_rack_bay_2_frame"/>
+  <link name="camera_frame"/>
+  <link name="camera_optical_frame"/>
+  <link name="suction_tcp_frame"/>
+  <joint name="left_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="left_wheel_link"/>
+    <origin xyz="0 0.12201 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="2.66499996" velocity="10.47197551"/>
+    <dynamics damping="0" friction="0.02"/>
+  </joint>
+  <joint name="right_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="right_wheel_link"/>
+    <origin xyz="0 -0.12201 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="2.66499996" velocity="10.47197551"/>
+    <dynamics damping="0" friction="0.02"/>
+  </joint>
+  <joint name="mast_rotation_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="mast_rotator_link"/>
+    <origin xyz="0.09392237 0 0.1263001" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.14159265" upper="3.14159265" effort="0.412" velocity="1.57079633"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+  <joint name="lift_joint" type="prismatic">
+    <parent link="mast_rotator_link"/>
+    <child link="lift_carriage_link"/>
+    <origin xyz="0 0 0.28757423" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-0.17187434" upper="0.13942575" effort="150" velocity="0.15000001"/>
+    <dynamics damping="0.2" friction="0.1"/>
+  </joint>
+  <joint name="suction_slide_joint" type="prismatic">
+    <parent link="lift_carriage_link"/>
+    <child link="suction_head_link"/>
+    <origin xyz="0.024 0 0.02012566" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="0" upper="0.16500001" effort="30" velocity="0.2"/>
+    <dynamics damping="0.2" friction="0.05"/>
+  </joint>
+  <joint name="caster_front_left_swivel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="caster_front_left_bracket_link"/>
+    <origin xyz="0.12 0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="caster_front_left_wheel_joint" type="continuous">
+    <parent link="caster_front_left_bracket_link"/>
+    <child link="caster_front_left_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="caster_front_right_swivel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="caster_front_right_bracket_link"/>
+    <origin xyz="0.12 -0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="caster_front_right_wheel_joint" type="continuous">
+    <parent link="caster_front_right_bracket_link"/>
+    <child link="caster_front_right_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="caster_rear_left_swivel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="caster_rear_left_bracket_link"/>
+    <origin xyz="-0.12 0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="caster_rear_left_wheel_joint" type="continuous">
+    <parent link="caster_rear_left_bracket_link"/>
+    <child link="caster_rear_left_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="caster_rear_right_swivel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="caster_rear_right_bracket_link"/>
+    <origin xyz="-0.12 -0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="caster_rear_right_wheel_joint" type="continuous">
+    <parent link="caster_rear_right_bracket_link"/>
+    <child link="caster_rear_right_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0 0 0.07" rpy="0 0 0"/>
+  </joint>
+  <joint name="laser_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="laser_frame"/>
+    <origin xyz="0.21 0 0.1841" rpy="0 0 0"/>
+  </joint>
+  <joint name="rear_rack_bay_1_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rear_rack_bay_1_frame"/>
+    <origin xyz="-0.12107321 0.00003599 0.28476034" rpy="0 0 0"/>
+  </joint>
+  <joint name="rear_rack_bay_2_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="rear_rack_bay_2_frame"/>
+    <origin xyz="-0.12107321 0.00003599 0.43439625" rpy="0 0 0"/>
+  </joint>
+  <joint name="camera_joint" type="fixed">
+    <parent link="lift_carriage_link"/>
+    <child link="camera_frame"/>
+    <origin xyz="0.041 0 0.00082566" rpy="0 0 0"/>
+  </joint>
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_frame"/>
+    <child link="camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="-1.57079633 0 -1.57079633"/>
+  </joint>
+  <joint name="suction_tcp_joint" type="fixed">
+    <parent link="suction_head_link"/>
+    <child link="suction_tcp_frame"/>
+    <origin xyz="0.024 0 0" rpy="0 0 0"/>
+  </joint>
+</robot>

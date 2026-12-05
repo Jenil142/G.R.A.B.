@@ -1,0 +1,25 @@
+# udev rules for GRAB-ROBOT Raspberry Pi 4B USB serial devices
+#
+# Both the ESP32 DevKit V1 and the RPLiDAR A1M8 commonly use Silicon Labs CP210x
+# USB-to-UART bridges (idVendor=10c4, idProduct=ea60). To avoid /dev/ttyUSB0 and
+# /dev/ttyUSB1 swapping across reboots, bind each device by its USB serial number:
+#
+# 1. Plug in ONLY the ESP32 and run:
+#      udevadm info -a -n /dev/ttyUSB0 | grep -m1 'ATTRS{serial}'
+#    (Or inspect both devices with:
+#      for dev in /dev/ttyUSB*; do echo "=== $dev ==="; udevadm info -q property -n "$dev" | grep -E 'ID_VENDOR_ID|ID_MODEL_ID|ID_SERIAL_SHORT|ID_PATH'; done)
+#
+# 2. Replace <ESP32_USB_SERIAL> and <LIDAR_USB_SERIAL> below with the observed
+#    serial strings (if two bridges share an identical serial like "0001", use
+#    KERNELS=="1-1.1" / "1-1.2" physical USB port matching instead of ATTRS{serial}).
+#
+# 3. Install and reload on the Raspberry Pi:
+#      sudo cp 99-grab-robot.rules /etc/udev/rules.d/99-grab-robot.rules
+#      sudo udevadm control --reload-rules
+#      sudo udevadm trigger
+
+# ESP32 DevKit V1 motor/encoder controller -> /dev/grab_esp32
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="<ESP32_USB_SERIAL>", MODE="0666", GROUP="dialout", SYMLINK+="grab_esp32"
+
+# SLAMTEC RPLiDAR A1M8 -> /dev/grab_lidar
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="<LIDAR_USB_SERIAL>", MODE="0666", GROUP="dialout", SYMLINK+="grab_lidar"

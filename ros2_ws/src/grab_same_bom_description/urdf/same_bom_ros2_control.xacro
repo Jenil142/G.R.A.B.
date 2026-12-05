@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
-  <xacro:macro name="same_bom_ros2_control" params="prefix:='' use_sim:='false' controllers_file:=''">
+  <xacro:macro name="same_bom_ros2_control" params="prefix:='' use_sim:='false' controllers_file:='' serial_port:='/dev/grab_esp32' baud_rate:='115200' use_mock_hardware:='false'">
     <ros2_control name="GrabSameBomSystem" type="system">
       <hardware>
         <xacro:if value="${use_sim in [True, 'true', 'True', '1', 1]}">
@@ -8,6 +8,9 @@
         </xacro:if>
         <xacro:unless value="${use_sim in [True, 'true', 'True', '1', 1]}">
           <plugin>grab_hardware/GrabSystemHardware</plugin>
+          <param name="serial_port">${serial_port}</param>
+          <param name="baud_rate">${baud_rate}</param>
+          <param name="use_mock_hardware">${use_mock_hardware}</param>
         </xacro:unless>
       </hardware>
 

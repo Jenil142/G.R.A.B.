@@ -1,0 +1,69 @@
+mission_config:
+  frame_id: 'map'
+  default_rack: 'rack_a'
+  target_qr: ''
+  max_retries: 2
+  qr_timeout_sec: 8.0
+  nav_timeout_sec: 90.0
+  align_timeout_sec: 20.0
+  manipulator_timeout_sec: 15.0
+  recovery_backoff_sec: 1.5
+  pick_dwell_sec: 1.0
+  home_pose:
+    x: 0.0
+    y: 0.0
+    yaw: 0.0
+  dropoff_pose:
+    x: 9.3
+    y: 0.0
+    yaw: 0.0
+  racks:
+    rack_a:
+      expected_qr_rack_id: 'A'
+      approach_pose:
+        x: 2.7
+        y: 0.425
+        yaw: 1.5708
+      target_standoff_m: 0.45
+      distance_tolerance_m: 0.02
+      yaw_tolerance_rad: 0.03
+    rack_b:
+      expected_qr_rack_id: 'B'
+      approach_pose:
+        x: 2.9375
+        y: -3.375
+        yaw: -1.5708
+      target_standoff_m: 0.45
+      distance_tolerance_m: 0.02
+      yaw_tolerance_rad: 0.03
+  manipulator_waypoints:
+    stow:
+      mast_rotation_joint: 0.0
+      lift_joint: 0.02
+      suction_slide_joint: 0.0
+      duration_sec: 2.0
+    pick_approach:
+      mast_rotation_joint: 0.0
+      lift_joint: 0.06
+      suction_slide_joint: 0.05
+      duration_sec: 2.0
+    pick_engage:
+      mast_rotation_joint: 0.0
+      lift_joint: 0.06
+      suction_slide_joint: 0.11
+      duration_sec: 1.5
+    carry:
+      mast_rotation_joint: 0.0
+      lift_joint: 0.12
+      suction_slide_joint: 0.0
+      duration_sec: 2.0
+    place_approach:
+      mast_rotation_joint: 0.0
+      lift_joint: 0.08
+      suction_slide_joint: 0.11
+      duration_sec: 2.0
+    place_release:
+      mast_rotation_joint: 0.0
+      lift_joint: 0.05
+      suction_slide_joint: 0.11
+      duration_sec: 1.5

@@ -37,6 +37,7 @@ def generate_launch_description():
     sim_include = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(sim_launch_path),
         launch_arguments={
+            'robot_model': LaunchConfiguration('robot_model'),
             'world': LaunchConfiguration('world'),
             'headless': LaunchConfiguration('headless'),
             'rviz': LaunchConfiguration('rviz'),
@@ -49,6 +50,11 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'robot_model',
+            default_value='usd',
+            description='Robot URDF model: "usd", "same_bom", or "legacy".',
+        ),
         DeclareLaunchArgument(
             'world',
             default_value='warehouse_playground.sdf',

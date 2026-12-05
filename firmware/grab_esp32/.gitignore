@@ -1,0 +1,8 @@
+# PlatformIO / Arduino / IDE generated files
+.pio/
+.vscode/
+.idea/
+*.elf
+*.bin
+*.hex
+*.map

@@ -1,0 +1,7 @@
+# Material library for lift_carriage_link exported from grab_robot.usd
+newmtl ABS_White
+Ka 0.2 0.2 0.2
+Kd 0.965000 0.965000 0.953000
+Ks 0.2 0.2 0.2
+Ns 32.0
+d 1.0

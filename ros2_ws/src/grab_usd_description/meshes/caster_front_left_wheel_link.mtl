@@ -1,0 +1,7 @@
+# Material library for caster_front_left_wheel_link exported from grab_robot.usd
+newmtl PPCP_Wheel
+Ka 0.2 0.2 0.2
+Kd 0.280000 0.290000 0.310000
+Ks 0.2 0.2 0.2
+Ns 32.0
+d 1.0

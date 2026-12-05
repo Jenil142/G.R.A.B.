@@ -14,7 +14,9 @@ find_package(ament_cmake_python REQUIRED)
 ament_python_install_package(${PROJECT_NAME})
 
 install(
-  PROGRAMS scripts/semantic_keepout_mapper_node
+  PROGRAMS
+    scripts/qr_decoder_node
+    scripts/semantic_keepout_mapper_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -27,6 +29,7 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_qr_decoder test/test_qr_decoder.py)
   ament_add_pytest_test(test_semantic_fusion test/test_semantic_fusion.py)
   ament_add_pytest_test(test_yolo_detector test/test_yolo_detector.py)
 endif()

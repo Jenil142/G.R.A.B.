@@ -38,6 +38,7 @@ def generate_launch_description():
     default_map = os.path.join(nav_share, 'maps', 'slam_generated_map.yaml')
     default_keepout_mask = os.path.join(nav_share, 'maps', 'slam_generated_map_keepout.yaml')
     default_params = os.path.join(nav_share, 'config', 'nav2_params.yaml')
+    default_lattice = os.path.join(nav_share, 'config', 'manhattan_90deg_lattice.json')
     default_rviz = os.path.join(nav_share, 'rviz', 'nav2.rviz')
 
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -85,6 +86,7 @@ def generate_launch_description():
                 'global_costmap.global_costmap.ros__parameters.keepout_filter.enabled': (
                     use_keepout
                 ),
+                'planner_server.ros__parameters.GridBased.lattice_filepath': default_lattice,
             },
             convert_types=True,
         ),

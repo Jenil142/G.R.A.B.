@@ -43,7 +43,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
-def _launch_gazebo(context, worlds_dir, models_dir, desc_parent_share):
+def _launch_gazebo(context, worlds_dir, models_dir, desc_parent_shares):
     """Build Gazebo Sim ExecuteProcess with resource paths and optional headless flag."""
     headless_val = LaunchConfiguration('headless').perform(context).lower() == 'true'
     world_arg = LaunchConfiguration('world').perform(context)
@@ -51,7 +51,7 @@ def _launch_gazebo(context, worlds_dir, models_dir, desc_parent_share):
         world_arg if os.path.isabs(world_arg) else os.path.join(worlds_dir, world_arg)
     )
 
-    resource_entries = [desc_parent_share, models_dir]
+    resource_entries = [*desc_parent_shares, models_dir]
     existing_resource = os.environ.get('GZ_SIM_RESOURCE_PATH', '')
     if existing_resource:
         resource_entries.append(existing_resource)
@@ -79,29 +79,34 @@ def _launch_gazebo(context, worlds_dir, models_dir, desc_parent_share):
     ]
 
 
-def generate_launch_description():
-    """Generate launch description for Gazebo Sim, robot spawn, controllers, bridge, and RViz."""
-    desc_share = get_package_share_directory('grab_description')
-    sim_share = get_package_share_directory('grab_simulation')
+def _launch_robot_and_controllers(
+    context, sim_share, usd_desc_share, same_bom_desc_share, legacy_desc_share
+):
+    """Build robot_state_publisher, entity spawn, and controllers for selected robot_model."""
+    robot_model = LaunchConfiguration('robot_model').perform(context).strip().lower()
+    if robot_model == 'usd':
+        xacro_file = os.path.join(
+            usd_desc_share, 'urdf', 'grab_usd_robot.urdf.xacro'
+        )
+        controllers_file = os.path.join(
+            sim_share, 'config', 'usd_controllers.yaml'
+        )
+    elif robot_model == 'same_bom':
+        xacro_file = os.path.join(
+            same_bom_desc_share, 'urdf', 'grab_same_bom.urdf.xacro'
+        )
+        controllers_file = os.path.join(
+            sim_share, 'config', 'same_bom_controllers.yaml'
+        )
+    elif robot_model == 'legacy':
+        xacro_file = os.path.join(legacy_desc_share, 'urdf', 'grab.urdf.xacro')
+        controllers_file = os.path.join(sim_share, 'config', 'controllers.yaml')
+    else:
+        raise ValueError(
+            f"Unsupported robot_model '{robot_model}'. "
+            "Expected 'usd', 'same_bom', or 'legacy'."
+        )
 
-    desc_parent_share = os.path.dirname(desc_share)
-    models_dir = os.path.join(sim_share, 'models')
-    worlds_dir = os.path.join(sim_share, 'worlds')
-
-    xacro_file = PathJoinSubstitution(
-        [FindPackageShare('grab_description'), 'urdf', 'grab.urdf.xacro']
-    )
-    controllers_file = PathJoinSubstitution(
-        [FindPackageShare('grab_simulation'), 'config', 'controllers.yaml']
-    )
-    bridge_config = PathJoinSubstitution(
-        [FindPackageShare('grab_simulation'), 'config', 'gz_bridge.yaml']
-    )
-    rviz_config = PathJoinSubstitution(
-        [FindPackageShare('grab_simulation'), 'rviz', 'sim.rviz']
-    )
-
-    rviz = LaunchConfiguration('rviz')
     enable_imu = LaunchConfiguration('enable_imu')
     x = LaunchConfiguration('x')
     y = LaunchConfiguration('y')
@@ -143,16 +148,6 @@ def generate_launch_description():
             '-z', z,
             '-Y', yaw,
         ],
-        output='screen',
-    )
-
-    bridge = Node(
-        package='ros_gz_bridge',
-        executable='parameter_bridge',
-        parameters=[{
-            'config_file': bridge_config,
-            'use_sim_time': True,
-        }],
         output='screen',
     )
 
@@ -210,6 +205,60 @@ def generate_launch_description():
         )
     )
 
+    actions = [
+        robot_state_publisher,
+        spawn_entity,
+        spawn_controllers_after_entity,
+        spawn_motion_controllers,
+    ]
+    if robot_model == 'usd':
+        actions.append(
+            Node(
+                package='ros_gz_bridge',
+                executable='parameter_bridge',
+                arguments=['/caster_joint_states@sensor_msgs/msg/JointState[gz.msgs.Model'],
+                remappings=[('/caster_joint_states', '/joint_states')],
+                parameters=[{'use_sim_time': True}],
+                output='screen',
+            )
+        )
+    return actions
+
+
+def generate_launch_description():
+    """Generate launch description for Gazebo Sim, robot spawn, controllers, bridge, and RViz."""
+    usd_desc_share = get_package_share_directory('grab_usd_description')
+    legacy_desc_share = get_package_share_directory('grab_description')
+    same_bom_desc_share = get_package_share_directory('grab_same_bom_description')
+    sim_share = get_package_share_directory('grab_simulation')
+
+    desc_parent_shares = list(dict.fromkeys([
+        os.path.dirname(usd_desc_share),
+        os.path.dirname(same_bom_desc_share),
+        os.path.dirname(legacy_desc_share),
+    ]))
+    models_dir = os.path.join(sim_share, 'models')
+    worlds_dir = os.path.join(sim_share, 'worlds')
+
+    bridge_config = PathJoinSubstitution(
+        [FindPackageShare('grab_simulation'), 'config', 'gz_bridge.yaml']
+    )
+    rviz_config = PathJoinSubstitution(
+        [FindPackageShare('grab_simulation'), 'rviz', 'sim.rviz']
+    )
+
+    rviz = LaunchConfiguration('rviz')
+
+    bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        parameters=[{
+            'config_file': bridge_config,
+            'use_sim_time': True,
+        }],
+        output='screen',
+    )
+
     rviz2 = Node(
         package='rviz2',
         executable='rviz2',
@@ -221,6 +270,14 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'robot_model',
+            default_value='usd',
+            description=(
+                'Robot URDF model: "usd" (exported from Isaac Lab grab_robot.usd), '
+                '"same_bom" (procedural hardware BOM), or "legacy" (grab_description).'
+            ),
+        ),
         DeclareLaunchArgument(
             'headless',
             default_value='false',
@@ -247,12 +304,12 @@ def generate_launch_description():
         DeclareLaunchArgument('yaw', default_value='0.0', description='Initial yaw (rad).'),
         OpaqueFunction(
             function=_launch_gazebo,
-            args=[worlds_dir, models_dir, desc_parent_share],
+            args=[worlds_dir, models_dir, desc_parent_shares],
         ),
-        robot_state_publisher,
+        OpaqueFunction(
+            function=_launch_robot_and_controllers,
+            args=[sim_share, usd_desc_share, same_bom_desc_share, legacy_desc_share],
+        ),
         bridge,
-        spawn_entity,
-        spawn_controllers_after_entity,
-        spawn_motion_controllers,
         rviz2,
     ])

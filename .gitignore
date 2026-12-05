@@ -12,6 +12,8 @@ __pycache__/
 # Model weights
 *.onnx
 *.pt
+*.pb
+*.pbtxt
 *.bin
 *.param
 

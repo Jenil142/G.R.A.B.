@@ -153,7 +153,7 @@ def test_xacro_and_check_urdf(
 
 
 def test_original_dimensions_and_datasheet_bom_packaging() -> None:
-    """Verify exact envelope dimensions, 5.00 kg mass, and 16 non-overlapping internal BOM parts."""
+    """Verify exact envelope dimensions, 5.00 kg mass, and 16 BOM parts."""
     urdf_xml = _expand_xacro(use_sim='false', enable_imu='false', show_demo_box='false')
     root = ET.fromstring(urdf_xml)
     dim_all = _load_dimensions()
@@ -191,11 +191,15 @@ def test_original_dimensions_and_datasheet_bom_packaging() -> None:
 
     enclosure_box = links['base_enclosure_visual_link'].find('./visual/geometry/box')
     assert enclosure_box is not None
-    assert [float(v) for v in enclosure_box.attrib['size'].split()] == pytest.approx([0.320, 0.280, 0.140])
+    assert [float(v) for v in enclosure_box.attrib['size'].split()] == pytest.approx(
+        [0.320, 0.280, 0.140]
+    )
 
     rack_col_box = links['rear_rack_link'].find('./collision/geometry/box')
     assert rack_col_box is not None
-    assert [float(v) for v in rack_col_box.attrib['size'].split()] == pytest.approx([0.120, 0.280, 0.470])
+    assert [float(v) for v in rack_col_box.attrib['size'].split()] == pytest.approx(
+        [0.120, 0.280, 0.470]
+    )
 
     mast_cyls = [
         vis.find('./geometry/cylinder')
@@ -203,12 +207,14 @@ def test_original_dimensions_and_datasheet_bom_packaging() -> None:
         if vis.find('./geometry/cylinder') is not None
     ]
     assert any(
-        abs(float(c.attrib['radius']) - 0.055) < 1e-6 and abs(float(c.attrib['length']) - 0.0235) < 1e-6
+        abs(float(c.attrib['radius']) - 0.055) < 1e-6
+        and abs(float(c.attrib['length']) - 0.0235) < 1e-6
         for c in mast_cyls
     )
     pipe_cyls = [
         c for c in mast_cyls
-        if abs(float(c.attrib['radius']) - 0.0075) < 1e-6 and abs(float(c.attrib['length']) - 0.4650) < 1e-6
+        if abs(float(c.attrib['radius']) - 0.0075) < 1e-6
+        and abs(float(c.attrib['length']) - 0.4650) < 1e-6
     ]
     assert len(pipe_cyls) == 4
 
@@ -253,8 +259,12 @@ def test_original_dimensions_and_datasheet_bom_packaging() -> None:
     w_r = dim['wheels']['radius']
     w_len = dim['wheels']['tyre_width']
     wheel_boxes = {
-        'left_wheel': _aabb_bounds(dim['wheels']['left_origin_xyz'], [2.0 * w_r, w_len, 2.0 * w_r]),
-        'right_wheel': _aabb_bounds(dim['wheels']['right_origin_xyz'], [2.0 * w_r, w_len, 2.0 * w_r]),
+        'left_wheel': _aabb_bounds(
+            dim['wheels']['left_origin_xyz'], [2.0 * w_r, w_len, 2.0 * w_r]
+        ),
+        'right_wheel': _aabb_bounds(
+            dim['wheels']['right_origin_xyz'], [2.0 * w_r, w_len, 2.0 * w_r]
+        ),
     }
     for comp_name, comp_box in bom_boxes.items():
         if comp_name == 'motor_drive_left':
@@ -346,7 +356,7 @@ def test_zmp_stability_and_support_polygon() -> None:
 
 
 def test_top_portal_support_bridge_and_360_sweep_clearances() -> None:
-    """Verify Top Portal Bridge reach, 360-deg tray sweep clearances, 16.1 mm seam, and rear reach."""
+    """Verify Top Portal Bridge reach, 360-deg tray sweep, 16.1 mm seam, and rear reach."""
     urdf_xml = _expand_xacro(use_sim='false', enable_imu='false', show_demo_box='false')
     root = ET.fromstring(urdf_xml)
 

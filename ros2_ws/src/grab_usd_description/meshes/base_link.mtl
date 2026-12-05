@@ -1,0 +1,28 @@
+# Material library for base_link exported from grab_robot.usd
+newmtl Stainless_Steel_Satin
+Ka 0.2 0.2 0.2
+Kd 0.796000 0.796000 0.796000
+Ks 0.2 0.2 0.2
+Ns 32.0
+d 1.0
+
+newmtl ABS_White
+Ka 0.2 0.2 0.2
+Kd 0.965000 0.965000 0.953000
+Ks 0.2 0.2 0.2
+Ns 32.0
+d 1.0
+
+newmtl Anodized_Blue
+Ka 0.2 0.2 0.2
+Kd 0.349000 0.584000 0.855000
+Ks 0.2 0.2 0.2
+Ns 32.0
+d 1.0
+
+newmtl Steel_Satin
+Ka 0.2 0.2 0.2
+Kd 0.627000 0.627000 0.627000
+Ks 0.2 0.2 0.2
+Ns 32.0
+d 1.0

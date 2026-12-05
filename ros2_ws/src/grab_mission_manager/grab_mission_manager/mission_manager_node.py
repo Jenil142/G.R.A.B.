@@ -1,0 +1,722 @@
+# Copyright 2026 Jenil Bhanderi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+# THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+
+"""ROS 2 mission manager node orchestrating autonomous warehouse pick-and-place."""
+
+from dataclasses import replace
+import json
+import math
+import os
+import time
+from typing import Callable
+
+from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
+from builtin_interfaces.msg import Duration
+from control_msgs.action import FollowJointTrajectory
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from geometry_msgs.msg import PoseStamped, TwistStamped
+from grab_interfaces.action import AlignToRack
+from grab_mission_manager.mission_state_machine import (
+    clamp_lateral_offset,
+    JointWaypoint,
+    load_mission_config,
+    MissionState,
+    MissionStateMachine,
+    normalize_qr_text,
+    Pose2D,
+    TransitionResult,
+)
+from nav2_msgs.action import NavigateToPose
+from rcl_interfaces.msg import SetParametersResult
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+
+MANIPULATOR_JOINTS: tuple[str, ...] = (
+    'mast_rotation_joint',
+    'lift_joint',
+    'suction_slide_joint',
+)
+
+
+def _is_diag_error(level: object) -> bool:
+    """Return True when DiagnosticStatus.level corresponds to ERROR (>= 2)."""
+    if level == DiagnosticStatus.ERROR:
+        return True
+    if isinstance(level, (bytes, bytearray)):
+        return int.from_bytes(level, 'little') >= 2
+    try:
+        return int(level) >= 2
+    except (TypeError, ValueError):
+        return False
+
+
+class MissionManagerNode(Node):
+    """Coordinate Nav2, QR perception, AlignToRack, and manipulator trajectories."""
+
+    def __init__(self) -> None:
+        """Initialize config, ROS 2 interfaces, state machine, and 2 Hz status timer."""
+        super().__init__('mission_manager')
+
+        default_waypoints = os.path.join(
+            get_package_share_directory('grab_mission_manager'),
+            'config',
+            'mission_waypoints.yaml',
+        )
+        self.waypoints_file = str(
+            self.declare_parameter('waypoints_file', default_waypoints).value
+        )
+        self.target_rack_override = str(
+            self.declare_parameter('target_rack', '').value
+        ).strip()
+        self.target_qr_override = normalize_qr_text(
+            self.declare_parameter('target_qr', '').value
+        )
+        max_retries_param = int(self.declare_parameter('max_retries', -1).value)
+        self.require_qr_verification = bool(
+            self.declare_parameter('require_qr_verification', True).value
+        )
+        self.dry_run_mode = bool(self.declare_parameter('dry_run_mode', False).value)
+        self.dry_run_step_sec = float(
+            self.declare_parameter('dry_run_step_sec', 0.35).value
+        )
+        self.qr_freshness_sec = float(
+            self.declare_parameter('qr_freshness_sec', 2.0).value
+        )
+        self.action_server_wait_sec = float(
+            self.declare_parameter('action_server_wait_sec', 3.0).value
+        )
+        self.state_publish_rate_hz = float(
+            self.declare_parameter('state_publish_rate_hz', 2.0).value
+        )
+        self.cmd_vel_topic = str(
+            self.declare_parameter('cmd_vel_topic', '/cmd_vel').value
+        )
+        self.qr_topic = str(
+            self.declare_parameter('qr_topic', '/grab/qr_detection').value
+        )
+        self.diagnostics_topic = str(
+            self.declare_parameter('diagnostics_topic', '/diagnostics').value
+        )
+        self.mission_state_topic = str(
+            self.declare_parameter('mission_state_topic', '/grab/mission_state').value
+        )
+        self.base_frame_id = str(
+            self.declare_parameter('base_frame_id', 'base_footprint').value
+        )
+        self.monitor_diagnostics = bool(
+            self.declare_parameter('monitor_diagnostics', True).value
+        )
+        self.enforce_diagnostics_in_dry_run = bool(
+            self.declare_parameter('enforce_diagnostics_in_dry_run', False).value
+        )
+
+        config = load_mission_config(self.waypoints_file)
+        if max_retries_param >= 0:
+            config = replace(config, max_retries=max_retries_param)
+
+        self._config = config
+        self._sm = MissionStateMachine(
+            config=config,
+            require_qr_verification=self.require_qr_verification,
+            target_qr=self.target_qr_override,
+        )
+        self.add_on_set_parameters_callback(self._on_parameters_set)
+
+        self._mission_epoch = 0
+        self._step_timer = None
+        self._timeout_timer = None
+        self._active_goal_handles: list = []
+        self._latest_qr: tuple[dict, float] | None = None
+
+        self.mission_state_pub = self.create_publisher(
+            String, self.mission_state_topic, 10
+        )
+        self.cmd_vel_pub = self.create_publisher(
+            TwistStamped, self.cmd_vel_topic, 10
+        )
+
+        self.create_subscription(String, self.qr_topic, self._on_qr_detection, 10)
+        self.create_subscription(
+            DiagnosticArray, self.diagnostics_topic, self._on_diagnostics, 10
+        )
+
+        self.create_service(Trigger, '/grab/start_mission', self._on_start_mission)
+        self.create_service(Trigger, '/grab/abort_mission', self._on_abort_mission)
+        self.create_service(Trigger, '/grab/reset_mission', self._on_reset_mission)
+
+        self.nav_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
+        self.align_client = ActionClient(self, AlignToRack, '/grab/align_to_rack')
+        self.manip_client = ActionClient(
+            self,
+            FollowJointTrajectory,
+            '/manipulator_controller/follow_joint_trajectory',
+        )
+
+        pub_period = 1.0 / max(0.5, self.state_publish_rate_hz)
+        self.create_timer(pub_period, self._publish_state)
+        self._publish_state()
+
+        self.get_logger().info(
+            f'mission_manager ready (default_rack={self._config.default_rack}, '
+            f'target_qr={self._sm.target_qr!r}, '
+            f'require_qr={self.require_qr_verification}, dry_run={self.dry_run_mode})'
+        )
+
+    def _on_parameters_set(self, params) -> SetParametersResult:
+        for param in params:
+            if param.name == 'target_rack':
+                self.target_rack_override = str(param.value).strip()
+            elif param.name == 'target_qr':
+                self.target_qr_override = normalize_qr_text(str(param.value))
+                self._sm.set_target_qr_override(self.target_qr_override)
+                self._publish_state()
+        return SetParametersResult(successful=True)
+
+    def _publish_state(self) -> None:
+        msg = String()
+        msg.data = json.dumps(self._sm.to_status_dict())
+        self.mission_state_pub.publish(msg)
+
+    def _publish_zero_cmd_vel(self) -> None:
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self.base_frame_id
+        self.cmd_vel_pub.publish(msg)
+
+    def _cancel_timer(self, attr_name: str) -> None:
+        timer = getattr(self, attr_name)
+        if timer is not None:
+            timer.cancel()
+            self.destroy_timer(timer)
+            setattr(self, attr_name, None)
+
+    def _schedule_timer(
+        self, attr_name: str, delay_sec: float, callback: Callable[[], None]
+    ) -> None:
+        self._cancel_timer(attr_name)
+        holder: dict[str, object] = {}
+
+        def _wrapped() -> None:
+            timer = holder.get('timer')
+            if timer is not None:
+                timer.cancel()
+                self.destroy_timer(timer)
+            if getattr(self, attr_name) is timer:
+                setattr(self, attr_name, None)
+            callback()
+
+        t = self.create_timer(max(0.01, float(delay_sec)), _wrapped)
+        holder['timer'] = t
+        setattr(self, attr_name, t)
+
+    def _cancel_active_goals(self) -> None:
+        handles = list(self._active_goal_handles)
+        self._active_goal_handles.clear()
+        for handle in handles:
+            try:
+                handle.cancel_goal_async()
+            except Exception as exc:
+                self.get_logger().warning(f'Failed to cancel active goal: {exc}')
+
+    def _abort_to_safe_stop(self, reason: str, is_fault: bool = False) -> TransitionResult:
+        self._mission_epoch += 1
+        self._cancel_timer('_step_timer')
+        self._cancel_timer('_timeout_timer')
+        self._cancel_active_goals()
+        self._publish_zero_cmd_vel()
+
+        res = (
+            self._sm.on_critical_fault(reason)
+            if is_fault
+            else self._sm.abort_mission(reason)
+        )
+        self._publish_state()
+        self.get_logger().warning(res.message)
+        return res
+
+    def _apply_transition(self, res: TransitionResult) -> None:
+        if not res.accepted:
+            return
+        self._publish_state()
+        self.get_logger().info(
+            f'State transition: {res.previous_state.value} -> {res.new_state.value} '
+            f'({res.event})'
+        )
+        self._enter_state(res.new_state)
+
+    def _fail_active_step(self, reason: str) -> None:
+        self._cancel_timer('_step_timer')
+        self._cancel_timer('_timeout_timer')
+        self._cancel_active_goals()
+        self._publish_zero_cmd_vel()
+        self._mission_epoch += 1
+        self._apply_transition(self._sm.on_step_failed(reason))
+
+    def _on_start_mission(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        rack = self.target_rack_override or None
+        target_qr = self.target_qr_override or None
+        res = self._sm.start_mission(rack, target_qr=target_qr)
+        if not res.accepted:
+            response.success = False
+            response.message = res.message
+            return response
+
+        self._mission_epoch += 1
+        self._cancel_timer('_step_timer')
+        self._cancel_timer('_timeout_timer')
+        self._cancel_active_goals()
+        self._apply_transition(res)
+        response.success = True
+        response.message = res.message
+        return response
+
+    def _on_abort_mission(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        res = self._abort_to_safe_stop('operator_abort', is_fault=False)
+        response.success = True
+        response.message = res.message
+        return response
+
+    def _on_reset_mission(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        res = self._sm.reset()
+        if not res.accepted:
+            response.success = False
+            response.message = res.message
+            return response
+
+        self._mission_epoch += 1
+        self._cancel_timer('_step_timer')
+        self._cancel_timer('_timeout_timer')
+        self._cancel_active_goals()
+        self._latest_qr = None
+        self._publish_state()
+        response.success = True
+        response.message = res.message
+        return response
+
+    def _on_qr_detection(self, msg: String) -> None:
+        try:
+            payload = json.loads(msg.data)
+        except (TypeError, json.JSONDecodeError):
+            return
+        if not isinstance(payload, dict):
+            return
+
+        now_mono = time.monotonic()
+        self._latest_qr = (payload, now_mono)
+        if self._sm.state == MissionState.DETECT_AND_VERIFY:
+            self._try_verify_qr(payload)
+
+    def _try_verify_qr(self, payload: dict) -> bool:
+        res = self._sm.on_qr_payload(payload)
+        if res.accepted:
+            self._cancel_timer('_step_timer')
+            self._cancel_timer('_timeout_timer')
+            self._apply_transition(res)
+            return True
+        return False
+
+    def _on_diagnostics(self, msg: DiagnosticArray) -> None:
+        if not self.monitor_diagnostics or not self._sm.is_active:
+            return
+        if self.dry_run_mode and not self.enforce_diagnostics_in_dry_run:
+            return
+
+        failing = [s for s in msg.status if _is_diag_error(s.level)]
+        if not failing:
+            return
+
+        names = ','.join(s.name or 'unknown' for s in failing)
+        self._abort_to_safe_stop(f'diagnostics_error:{names}', is_fault=True)
+
+    def _enter_state(self, state: MissionState) -> None:
+        epoch = self._mission_epoch
+        if state in (MissionState.IDLE, MissionState.COMPLETED, MissionState.SAFE_STOP):
+            self._cancel_timer('_step_timer')
+            self._cancel_timer('_timeout_timer')
+            return
+
+        if state == MissionState.RECOVERY:
+            self._cancel_active_goals()
+            self._publish_zero_cmd_vel()
+            delay = (
+                min(self._config.recovery_backoff_sec, self.dry_run_step_sec)
+                if self.dry_run_mode
+                else self._config.recovery_backoff_sec
+            )
+            self._schedule_timer(
+                '_step_timer',
+                delay,
+                lambda: self._on_recovery_ready(epoch),
+            )
+            return
+
+        if self.dry_run_mode:
+            self._enter_dry_run_state(state, epoch)
+            return
+
+        rack = self._sm.active_rack_target
+        if rack is None:
+            self._fail_active_step('missing_rack_target')
+            return
+
+        if state == MissionState.NAVIGATE_TO_ZONE:
+            self._start_navigate(
+                rack.approach_pose,
+                'navigate_to_zone',
+                epoch,
+                lambda: self._apply_transition(self._sm.on_navigation_succeeded()),
+            )
+        elif state == MissionState.DETECT_AND_VERIFY:
+            self._start_detect_and_verify(epoch)
+        elif state == MissionState.ALIGN_AND_PICK:
+            self._start_align_and_pick(epoch)
+        elif state == MissionState.TRANSPORT:
+            self._start_navigate(
+                self._config.dropoff_pose,
+                'transport',
+                epoch,
+                lambda: self._apply_transition(self._sm.on_navigation_succeeded()),
+            )
+        elif state == MissionState.PLACE_AND_VERIFY:
+            self._start_place_and_verify(epoch)
+        elif state == MissionState.RETURN_HOME:
+            self._start_navigate(
+                self._config.home_pose,
+                'return_home',
+                epoch,
+                lambda: self._apply_transition(self._sm.on_navigation_succeeded()),
+            )
+
+    def _enter_dry_run_state(self, state: MissionState, epoch: int) -> None:
+        if state == MissionState.DETECT_AND_VERIFY:
+            if not self.require_qr_verification:
+                self._apply_transition(self._sm.skip_qr_verification())
+                return
+            if self._latest_qr is not None:
+                payload, seen_mono = self._latest_qr
+                if (time.monotonic() - seen_mono) <= self.qr_freshness_sec:
+                    if self._try_verify_qr(payload):
+                        return
+
+        def _advance() -> None:
+            if epoch != self._mission_epoch or self._sm.state != state:
+                return
+            if state in (
+                MissionState.NAVIGATE_TO_ZONE,
+                MissionState.TRANSPORT,
+                MissionState.RETURN_HOME,
+            ):
+                self._apply_transition(self._sm.on_navigation_succeeded())
+            elif state == MissionState.DETECT_AND_VERIFY:
+                rack = self._sm.active_rack_target
+                rack_id = rack.expected_qr_rack_id if rack else 'A'
+                sim_qr = self._sm.target_qr or f'BOX-{rack_id or "A"}001'
+                self._apply_transition(
+                    self._sm.on_qr_verified(
+                        qr_text=sim_qr,
+                        valid=True,
+                        rack_id=rack_id or 'A',
+                        lateral_offset_m=0.0,
+                    )
+                )
+            elif state == MissionState.ALIGN_AND_PICK:
+                self._apply_transition(self._sm.on_pick_succeeded())
+            elif state == MissionState.PLACE_AND_VERIFY:
+                self._apply_transition(self._sm.on_place_succeeded())
+
+        self._schedule_timer('_step_timer', self.dry_run_step_sec, _advance)
+
+    def _on_recovery_ready(self, epoch: int) -> None:
+        if epoch != self._mission_epoch or self._sm.state != MissionState.RECOVERY:
+            return
+        self._apply_transition(self._sm.execute_recovery())
+
+    def _start_detect_and_verify(self, epoch: int) -> None:
+        if not self.require_qr_verification:
+            self._apply_transition(self._sm.skip_qr_verification())
+            return
+
+        if self._latest_qr is not None:
+            payload, seen_mono = self._latest_qr
+            if (time.monotonic() - seen_mono) <= self.qr_freshness_sec:
+                if self._try_verify_qr(payload):
+                    return
+
+        def _on_qr_timeout() -> None:
+            if (
+                epoch != self._mission_epoch
+                or self._sm.state != MissionState.DETECT_AND_VERIFY
+            ):
+                return
+            self._fail_active_step('qr_verification_timeout')
+
+        self._schedule_timer('_timeout_timer', self._config.qr_timeout_sec, _on_qr_timeout)
+
+    def _build_nav_goal(self, pose: Pose2D) -> NavigateToPose.Goal:
+        goal = NavigateToPose.Goal()
+        goal.pose = PoseStamped()
+        goal.pose.header.frame_id = self._config.frame_id
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.pose.pose.position.x = float(pose.x)
+        goal.pose.pose.position.y = float(pose.y)
+        goal.pose.pose.position.z = 0.0
+        goal.pose.pose.orientation.z = math.sin(pose.yaw * 0.5)
+        goal.pose.pose.orientation.w = math.cos(pose.yaw * 0.5)
+        return goal
+
+    def _build_align_goal(self) -> AlignToRack.Goal:
+        rack = self._sm.active_rack_target
+        goal = AlignToRack.Goal()
+        goal.rack_id = rack.name if rack else ''
+        goal.target_standoff_m = float(rack.target_standoff_m if rack else 0.45)
+        goal.lateral_offset_m = float(
+            clamp_lateral_offset(self._sm.verified_lateral_offset_m)
+        )
+        goal.distance_tolerance_m = float(rack.distance_tolerance_m if rack else 0.02)
+        goal.yaw_tolerance_rad = float(rack.yaw_tolerance_rad if rack else 0.03)
+        goal.timeout_sec = float(self._config.align_timeout_sec)
+        return goal
+
+    def _build_manip_goal(self, wp: JointWaypoint) -> FollowJointTrajectory.Goal:
+        traj = JointTrajectory()
+        traj.joint_names = list(MANIPULATOR_JOINTS)
+        pt = JointTrajectoryPoint()
+        pt.positions = list(wp.as_positions())
+        pt.velocities = [0.0, 0.0, 0.0]
+        sec = int(math.floor(wp.duration_sec))
+        nanosec = int(round((wp.duration_sec - sec) * 1e9))
+        pt.time_from_start = Duration(sec=sec, nanosec=nanosec)
+        traj.points = [pt]
+
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory = traj
+        return goal
+
+    def _send_action_when_ready(
+        self,
+        client: ActionClient,
+        make_goal: Callable[[], object],
+        label: str,
+        timeout_sec: float,
+        on_success: Callable[[object], None],
+        epoch: int,
+        deadline_mono: float | None = None,
+        result_ok: Callable[[object], bool] | None = None,
+    ) -> None:
+        if epoch != self._mission_epoch:
+            return
+        if deadline_mono is None:
+            deadline_mono = time.monotonic() + max(0.2, self.action_server_wait_sec)
+
+        if not client.server_is_ready():
+            if time.monotonic() < deadline_mono:
+                self._schedule_timer(
+                    '_step_timer',
+                    0.2,
+                    lambda: self._send_action_when_ready(
+                        client,
+                        make_goal,
+                        label,
+                        timeout_sec,
+                        on_success,
+                        epoch,
+                        deadline_mono,
+                        result_ok,
+                    ),
+                )
+            else:
+                self._fail_active_step(f'{label}_server_unavailable')
+            return
+
+        def _on_timeout() -> None:
+            if epoch != self._mission_epoch:
+                return
+            self._fail_active_step(f'{label}_timeout')
+
+        self._schedule_timer('_timeout_timer', timeout_sec, _on_timeout)
+        send_future = client.send_goal_async(make_goal())
+
+        def _on_goal_response(fut) -> None:
+            if epoch != self._mission_epoch:
+                return
+            try:
+                goal_handle = fut.result()
+            except Exception as exc:
+                self._fail_active_step(f'{label}_send_error:{exc}')
+                return
+
+            if goal_handle is None or not goal_handle.accepted:
+                self._fail_active_step(f'{label}_goal_rejected')
+                return
+
+            self._active_goal_handles.append(goal_handle)
+            res_future = goal_handle.get_result_async()
+            res_future.add_done_callback(
+                lambda r_fut: self._on_goal_result(
+                    r_fut, goal_handle, label, on_success, epoch, result_ok
+                )
+            )
+
+        send_future.add_done_callback(_on_goal_response)
+
+    def _on_goal_result(
+        self,
+        fut,
+        goal_handle,
+        label: str,
+        on_success: Callable[[object], None],
+        epoch: int,
+        result_ok: Callable[[object], bool] | None,
+    ) -> None:
+        if goal_handle in self._active_goal_handles:
+            self._active_goal_handles.remove(goal_handle)
+        if epoch != self._mission_epoch:
+            return
+
+        self._cancel_timer('_timeout_timer')
+        try:
+            wrapped = fut.result()
+        except Exception as exc:
+            self._fail_active_step(f'{label}_result_error:{exc}')
+            return
+
+        status = wrapped.status
+        result = wrapped.result
+        if status != GoalStatus.STATUS_SUCCEEDED:
+            self._fail_active_step(f'{label}_status_{status}')
+            return
+        if result_ok is not None and not result_ok(result):
+            self._fail_active_step(f'{label}_result_failed')
+            return
+
+        on_success(result)
+
+    def _start_navigate(
+        self,
+        pose: Pose2D,
+        label: str,
+        epoch: int,
+        on_success: Callable[[], None],
+    ) -> None:
+        self._send_action_when_ready(
+            client=self.nav_client,
+            make_goal=lambda: self._build_nav_goal(pose),
+            label=label,
+            timeout_sec=self._config.nav_timeout_sec,
+            on_success=lambda _res: on_success(),
+            epoch=epoch,
+        )
+
+    def _run_manip_waypoint(
+        self,
+        wp_name: str,
+        epoch: int,
+        on_success: Callable[[], None],
+    ) -> None:
+        wp = self._config.manipulator_waypoints[wp_name]
+        self._send_action_when_ready(
+            client=self.manip_client,
+            make_goal=lambda: self._build_manip_goal(wp),
+            label=f'manip_{wp_name}',
+            timeout_sec=self._config.manipulator_timeout_sec,
+            on_success=lambda _res: on_success(),
+            epoch=epoch,
+            result_ok=lambda res: res.error_code == FollowJointTrajectory.Result.SUCCESSFUL,
+        )
+
+    def _start_align_and_pick(self, epoch: int) -> None:
+        def _after_carry() -> None:
+            if epoch == self._mission_epoch:
+                self._apply_transition(self._sm.on_pick_succeeded())
+
+        def _after_dwell() -> None:
+            if epoch == self._mission_epoch:
+                self._run_manip_waypoint('carry', epoch, _after_carry)
+
+        def _after_engage() -> None:
+            if epoch == self._mission_epoch:
+                self._schedule_timer(
+                    '_step_timer',
+                    self._config.pick_dwell_sec,
+                    _after_dwell,
+                )
+
+        def _after_approach() -> None:
+            if epoch == self._mission_epoch:
+                self._run_manip_waypoint('pick_engage', epoch, _after_engage)
+
+        def _after_align(_res) -> None:
+            if epoch == self._mission_epoch:
+                self._run_manip_waypoint('pick_approach', epoch, _after_approach)
+
+        self._send_action_when_ready(
+            client=self.align_client,
+            make_goal=self._build_align_goal,
+            label='align_to_rack',
+            timeout_sec=self._config.align_timeout_sec + 5.0,
+            on_success=_after_align,
+            epoch=epoch,
+            result_ok=lambda res: bool(res.success),
+        )
+
+    def _start_place_and_verify(self, epoch: int) -> None:
+        def _after_stow() -> None:
+            if epoch == self._mission_epoch:
+                self._apply_transition(self._sm.on_place_succeeded())
+
+        def _after_release() -> None:
+            if epoch == self._mission_epoch:
+                self._run_manip_waypoint('stow', epoch, _after_stow)
+
+        def _after_approach() -> None:
+            if epoch == self._mission_epoch:
+                self._run_manip_waypoint('place_release', epoch, _after_release)
+
+        self._run_manip_waypoint('place_approach', epoch, _after_approach)
+
+
+def main(args=None) -> None:
+    """Run MissionManagerNode."""
+    rclpy.init(args=args)
+    node = MissionManagerNode()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except Exception:
+        if rclpy.ok():
+            raise
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()

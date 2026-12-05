@@ -1,0 +1,612 @@
+<?xml version="1.0"?>
+<robot name="grab_usd_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="prefix" default=""/>
+  <xacro:arg name="use_sim" default="false"/>
+  <xacro:arg name="enable_imu" default="false"/>
+  <xacro:arg name="controllers_file" default=""/>
+  <xacro:arg name="serial_port" default="/dev/grab_esp32"/>
+  <xacro:arg name="baud_rate" default="115200"/>
+  <xacro:arg name="use_mock_hardware" default="false"/>
+  <xacro:property name="prefix" value="$(arg prefix)"/>
+  <xacro:property name="use_sim" value="$(arg use_sim)"/>
+  <xacro:property name="enable_imu" value="$(arg enable_imu)"/>
+  <xacro:property name="controllers_file" value="$(arg controllers_file)"/>
+  <xacro:property name="serial_port" value="$(arg serial_port)"/>
+  <xacro:property name="baud_rate" value="$(arg baud_rate)"/>
+  <xacro:property name="use_mock_hardware" value="$(arg use_mock_hardware)"/>
+  <link name="${prefix}base_footprint"/>
+  <joint name="${prefix}base_footprint_joint" type="fixed">
+    <parent link="${prefix}base_footprint"/>
+    <child link="${prefix}base_link"/>
+    <origin xyz="0 0 0.05" rpy="0 0 0"/>
+  </joint>
+  <link name="${prefix}base_link">
+    <inertial>
+      <origin xyz="-0.01952922 -0.00083553 0.08800935" rpy="0 0 0"/>
+      <mass value="9.54065228"/>
+      <inertia ixx="0.252286606" ixy="-0.0003979817" ixz="0.0282076174" iyy="0.2799879521" iyz="-0.0007990311" izz="0.1972222636"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/base_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="-0.00107763 0.00003377 0.0563001" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.31999999 0.30000001 0.14"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.14357321 -0.12746401 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.14357321 0.12753599 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.05857321 0.12753599 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.05857321 -0.12746401 0.3443001" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.01065" length="0.47"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.10107321 0.00003599 0.5763001" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.12 0.28 0.006"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.12107321 0.00003599 0.28176034" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.16 0.28 0.006"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="-0.12107321 0.00003599 0.43139625" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.16 0.28 0.006"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.15945596"/>
+      <inertia ixx="0.0001339774" ixy="0" ixz="0" iyy="0.0002502943" iyz="0" izz="0.0001339774"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/left_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.026"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.15945596"/>
+      <inertia ixx="0.0001339774" ixy="0" ixz="0" iyy="0.0002502943" iyz="0" izz="0.0001339774"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/right_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <cylinder radius="0.05" length="0.026"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}mast_rotator_link">
+    <inertial>
+      <origin xyz="0.00000958 0.00000605 0.10773686" rpy="0 0 0"/>
+      <mass value="1.47044468"/>
+      <inertia ixx="0.029683884" ixy="0.0000000007" ixz="0.0000011792" iyy="0.0296838825" iyz="-0.000001782" izz="0.0013981387"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/mast_rotator_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.2295" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.0753 0.0753 0.45899999"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0.0237499" rpy="0 0 0.78539831"/>
+      <geometry>
+        <box size="0.0573 0.0573 0.0495"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}lift_carriage_link">
+    <inertial>
+      <origin xyz="0.03374236 0.00002519 -0.01071038" rpy="0 0 0"/>
+      <mass value="0.35487881"/>
+      <inertia ixx="0.0007872385" ixy="0.0000000411" ixz="0.000067508" iyy="0.0006250129" iyz="-0.0000000335" izz="0.0012476734"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/lift_carriage_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0.03375 0.00003377 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.17749999 0.12 0.054"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0975 0 -0.025" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.115 0.148 0.004"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}suction_head_link">
+    <inertial>
+      <origin xyz="-0.015 0 0" rpy="0 0 0"/>
+      <mass value="0.12"/>
+      <inertia ixx="0.00016301" ixy="0" ixz="0" iyy="0.00020276" iyz="0" izz="0.00035225"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/suction_head_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0.012 0.05 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.026 0.026"/>
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.012 -0.05 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.026 0.026"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}caster_front_left_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_left_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="${prefix}caster_front_left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_left_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <sphere radius="0.0108"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}caster_front_right_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_right_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="${prefix}caster_front_right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_front_right_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <sphere radius="0.0108"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}caster_rear_left_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_left_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="${prefix}caster_rear_left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_left_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <sphere radius="0.0108"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}caster_rear_right_bracket_link">
+    <inertial>
+      <origin xyz="0 0 -0.01618233" rpy="0 0 0"/>
+      <mass value="0.01587057"/>
+      <inertia ixx="0.0000021445" ixy="0" ixz="0" iyy="0.0000017737" iyz="0" izz="0.0000016424"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_right_bracket_link.obj"/>
+      </geometry>
+    </visual>
+  </link>
+  <link name="${prefix}caster_rear_right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.00459274"/>
+      <inertia ixx="0.000001" ixy="0" ixz="0" iyy="0.000001" iyz="0" izz="0.000001"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="package://grab_usd_description/meshes/caster_rear_right_wheel_link.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.57079633 0 0"/>
+      <geometry>
+        <sphere radius="0.0108"/>
+      </geometry>
+    </collision>
+  </link>
+  <link name="${prefix}imu_link"/>
+  <link name="${prefix}laser_frame"/>
+  <link name="${prefix}rear_rack_bay_1_frame"/>
+  <link name="${prefix}rear_rack_bay_2_frame"/>
+  <link name="${prefix}camera_frame"/>
+  <link name="${prefix}camera_optical_frame"/>
+  <link name="${prefix}suction_tcp_frame"/>
+  <joint name="${prefix}left_wheel_joint" type="continuous">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}left_wheel_link"/>
+    <origin xyz="0 0.12201 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="25.0" velocity="10.47197551"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="${prefix}right_wheel_joint" type="continuous">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}right_wheel_link"/>
+    <origin xyz="0 -0.12201 0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="25.0" velocity="10.47197551"/>
+    <dynamics damping="0" friction="0"/>
+  </joint>
+  <joint name="${prefix}mast_rotation_joint" type="revolute">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}mast_rotator_link"/>
+    <origin xyz="0.09392237 0 0.1263001" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.14159265" upper="3.14159265" effort="0.412" velocity="1.57079633"/>
+    <dynamics damping="0.1" friction="0.05"/>
+  </joint>
+  <joint name="${prefix}lift_joint" type="prismatic">
+    <parent link="${prefix}mast_rotator_link"/>
+    <child link="${prefix}lift_carriage_link"/>
+    <origin xyz="0 0 0.28757423" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-0.17187434" upper="0.13942575" effort="150" velocity="0.15000001"/>
+    <dynamics damping="0.2" friction="0.1"/>
+  </joint>
+  <joint name="${prefix}suction_slide_joint" type="prismatic">
+    <parent link="${prefix}lift_carriage_link"/>
+    <child link="${prefix}suction_head_link"/>
+    <origin xyz="0.024 0 0.02012566" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="0" upper="0.16500001" effort="30" velocity="0.2"/>
+    <dynamics damping="0.2" friction="0.05"/>
+  </joint>
+  <joint name="${prefix}caster_front_left_swivel_joint" type="continuous">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}caster_front_left_bracket_link"/>
+    <origin xyz="0.12 0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="${prefix}caster_front_left_wheel_joint" type="continuous">
+    <parent link="${prefix}caster_front_left_bracket_link"/>
+    <child link="${prefix}caster_front_left_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="${prefix}caster_front_right_swivel_joint" type="continuous">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}caster_front_right_bracket_link"/>
+    <origin xyz="0.12 -0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="${prefix}caster_front_right_wheel_joint" type="continuous">
+    <parent link="${prefix}caster_front_right_bracket_link"/>
+    <child link="${prefix}caster_front_right_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="${prefix}caster_rear_left_swivel_joint" type="continuous">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}caster_rear_left_bracket_link"/>
+    <origin xyz="-0.12 0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="${prefix}caster_rear_left_wheel_joint" type="continuous">
+    <parent link="${prefix}caster_rear_left_bracket_link"/>
+    <child link="${prefix}caster_rear_left_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="${prefix}caster_rear_right_swivel_joint" type="continuous">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}caster_rear_right_bracket_link"/>
+    <origin xyz="-0.12 -0.122 -0.0149" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0" friction="0.001"/>
+  </joint>
+  <joint name="${prefix}caster_rear_right_wheel_joint" type="continuous">
+    <parent link="${prefix}caster_rear_right_bracket_link"/>
+    <child link="${prefix}caster_rear_right_wheel_link"/>
+    <origin xyz="0 0 -0.0240999" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <dynamics damping="0" friction="0.0005"/>
+  </joint>
+  <joint name="${prefix}imu_joint" type="fixed">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}imu_link"/>
+    <origin xyz="0 0 0.07" rpy="0 0 0"/>
+  </joint>
+  <joint name="${prefix}laser_joint" type="fixed">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}laser_frame"/>
+    <origin xyz="0.21 0 0.1841" rpy="0 0 0"/>
+  </joint>
+  <joint name="${prefix}rear_rack_bay_1_joint" type="fixed">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}rear_rack_bay_1_frame"/>
+    <origin xyz="-0.12107321 0.00003599 0.28476034" rpy="0 0 0"/>
+  </joint>
+  <joint name="${prefix}rear_rack_bay_2_joint" type="fixed">
+    <parent link="${prefix}base_link"/>
+    <child link="${prefix}rear_rack_bay_2_frame"/>
+    <origin xyz="-0.12107321 0.00003599 0.43439625" rpy="0 0 0"/>
+  </joint>
+  <joint name="${prefix}camera_joint" type="fixed">
+    <parent link="${prefix}lift_carriage_link"/>
+    <child link="${prefix}camera_frame"/>
+    <origin xyz="0.041 0 0.00082566" rpy="0 0 0"/>
+  </joint>
+  <joint name="${prefix}camera_optical_joint" type="fixed">
+    <parent link="${prefix}camera_frame"/>
+    <child link="${prefix}camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="-1.57079633 0 -1.57079633"/>
+  </joint>
+  <joint name="${prefix}suction_tcp_joint" type="fixed">
+    <parent link="${prefix}suction_head_link"/>
+    <child link="${prefix}suction_tcp_frame"/>
+    <origin xyz="0.024 0 0" rpy="0 0 0"/>
+  </joint>
+  <gazebo reference="${prefix}left_wheel_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
+  <gazebo reference="${prefix}right_wheel_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+  </gazebo>
+  <gazebo reference="${prefix}caster_front_left_wheel_link">
+    <mu1>0.01</mu1>
+    <mu2>0.01</mu2>
+  </gazebo>
+  <gazebo reference="${prefix}caster_front_right_wheel_link">
+    <mu1>0.01</mu1>
+    <mu2>0.01</mu2>
+  </gazebo>
+  <gazebo reference="${prefix}caster_rear_left_wheel_link">
+    <mu1>0.01</mu1>
+    <mu2>0.01</mu2>
+  </gazebo>
+  <gazebo reference="${prefix}caster_rear_right_wheel_link">
+    <mu1>0.01</mu1>
+    <mu2>0.01</mu2>
+  </gazebo>
+  <gazebo reference="${prefix}laser_frame">
+    <sensor name="${prefix}lidar_sensor" type="gpu_lidar">
+      <topic>scan</topic>
+      <update_rate>5.5</update_rate>
+      <always_on>true</always_on>
+      <visualize>true</visualize>
+      <gz_frame_id>${prefix}laser_frame</gz_frame_id>
+      <lidar>
+        <scan>
+          <horizontal>
+            <samples>880</samples>
+            <resolution>1</resolution>
+            <min_angle>-1.90</min_angle>
+            <max_angle>1.90</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.15</min>
+          <max>12.0</max>
+          <resolution>0.001</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.01</stddev>
+        </noise>
+      </lidar>
+    </sensor>
+  </gazebo>
+  <gazebo reference="${prefix}camera_frame">
+    <sensor name="${prefix}camera_sensor" type="camera">
+      <topic>camera/image_raw</topic>
+      <update_rate>15</update_rate>
+      <always_on>true</always_on>
+      <visualize>true</visualize>
+      <gz_frame_id>${prefix}camera_optical_frame</gz_frame_id>
+      <camera>
+        <camera_info_topic>camera/camera_info</camera_info_topic>
+        <horizontal_fov>1.0856</horizontal_fov>
+        <image>
+          <width>640</width>
+          <height>480</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.03</near>
+          <far>10.0</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+  <xacro:if value="${enable_imu in [True, 'true', 'True', '1', 1]}">
+    <gazebo reference="${prefix}imu_link">
+      <sensor name="${prefix}imu_sensor" type="imu">
+        <topic>imu</topic>
+        <update_rate>100</update_rate>
+        <always_on>true</always_on>
+        <gz_frame_id>${prefix}imu_link</gz_frame_id>
+      </sensor>
+    </gazebo>
+  </xacro:if>
+  <ros2_control name="GrabUsdSystem" type="system">
+    <hardware>
+      <xacro:if value="${use_sim in [True, 'true', 'True', '1', 1]}">
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </xacro:if>
+      <xacro:unless value="${use_sim in [True, 'true', 'True', '1', 1]}">
+        <plugin>grab_hardware/GrabSystemHardware</plugin>
+        <param name="serial_port">${serial_port}</param>
+        <param name="baud_rate">${baud_rate}</param>
+        <param name="use_mock_hardware">${use_mock_hardware}</param>
+      </xacro:unless>
+    </hardware>
+    <joint name="${prefix}left_wheel_joint">
+      <command_interface name="velocity"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="${prefix}right_wheel_joint">
+      <command_interface name="velocity"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="${prefix}mast_rotation_joint">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="${prefix}lift_joint">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="${prefix}suction_slide_joint">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </ros2_control>
+  <xacro:if value="${(use_sim in [True, 'true', 'True', '1', 1]) and (controllers_file != '')}">
+    <gazebo>
+      <plugin filename="libgz_ros2_control-system.so" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>${controllers_file}</parameters>
+        <ros>
+          <remapping>/diff_drive_controller/odom:=/odom</remapping>
+          <remapping>/diff_drive_controller/cmd_vel:=/cmd_vel</remapping>
+        </ros>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+  <xacro:if value="${use_sim in [True, 'true', 'True', '1', 1]}">
+    <gazebo>
+      <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+        <topic>caster_joint_states</topic>
+        <joint_name>${prefix}caster_front_left_swivel_joint</joint_name>
+        <joint_name>${prefix}caster_front_left_wheel_joint</joint_name>
+        <joint_name>${prefix}caster_front_right_swivel_joint</joint_name>
+        <joint_name>${prefix}caster_front_right_wheel_joint</joint_name>
+        <joint_name>${prefix}caster_rear_left_swivel_joint</joint_name>
+        <joint_name>${prefix}caster_rear_left_wheel_joint</joint_name>
+        <joint_name>${prefix}caster_rear_right_swivel_joint</joint_name>
+        <joint_name>${prefix}caster_rear_right_wheel_joint</joint_name>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+</robot>

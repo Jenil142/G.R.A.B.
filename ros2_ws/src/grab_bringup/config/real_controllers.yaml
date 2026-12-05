@@ -1,0 +1,42 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 50
+    use_sim_time: false
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+    manipulator_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+diff_drive_controller:
+  ros__parameters:
+    left_wheel_names: ['left_wheel_joint']
+    right_wheel_names: ['right_wheel_joint']
+    wheel_separation: 0.2510
+    wheel_radius: 0.0500
+    odom_frame_id: odom
+    base_frame_id: base_footprint
+    enable_odom_tf: true
+    cmd_vel_timeout: 0.5
+    linear.x.max_velocity: 0.52
+    linear.x.min_velocity: -0.52
+    linear.x.max_acceleration: 1.0
+    linear.x.max_deceleration: -1.0
+    angular.z.max_velocity: 2.0
+    angular.z.min_velocity: -2.0
+
+manipulator_controller:
+  ros__parameters:
+    joints:
+      - mast_rotation_joint
+      - lift_joint
+      - suction_slide_joint
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position
+      - velocity

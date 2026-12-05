@@ -5,12 +5,18 @@
   <xacro:arg name="enable_imu" default="false"/>
   <xacro:arg name="show_demo_box" default="false"/>
   <xacro:arg name="controllers_file" default=""/>
+  <xacro:arg name="serial_port" default="/dev/grab_esp32"/>
+  <xacro:arg name="baud_rate" default="115200"/>
+  <xacro:arg name="use_mock_hardware" default="false"/>
 
   <xacro:property name="prefix" value="$(arg prefix)"/>
   <xacro:property name="use_sim" value="$(arg use_sim)"/>
   <xacro:property name="enable_imu" value="$(arg enable_imu)"/>
   <xacro:property name="show_demo_box" value="$(arg show_demo_box)"/>
   <xacro:property name="controllers_file" value="$(arg controllers_file)"/>
+  <xacro:property name="serial_port" value="$(arg serial_port)"/>
+  <xacro:property name="baud_rate" value="$(arg baud_rate)"/>
+  <xacro:property name="use_mock_hardware" value="$(arg use_mock_hardware)"/>
 
   <xacro:property name="dim" value="${xacro.load_yaml('$(find grab_same_bom_description)/config/same_bom_dimensions.yaml')}"/>
   <xacro:property name="inertial" value="${xacro.load_yaml('$(find grab_same_bom_description)/config/same_bom_inertials.yaml')}"/>
@@ -27,5 +33,11 @@
   <xacro:same_bom_frame prefix="${prefix}" show_demo_box="${show_demo_box}" dim="${dim}" inertial="${inertial}"/>
   <xacro:same_bom_sensors prefix="${prefix}" enable_imu="${enable_imu}" dim="${dim}" inertial="${inertial}"/>
   <xacro:same_bom_manipulator prefix="${prefix}" dim="${dim}" inertial="${inertial}"/>
-  <xacro:same_bom_ros2_control prefix="${prefix}" use_sim="${use_sim}" controllers_file="${controllers_file}"/>
+  <xacro:same_bom_ros2_control
+    prefix="${prefix}"
+    use_sim="${use_sim}"
+    controllers_file="${controllers_file}"
+    serial_port="${serial_port}"
+    baud_rate="${baud_rate}"
+    use_mock_hardware="${use_mock_hardware}"/>
 </robot>

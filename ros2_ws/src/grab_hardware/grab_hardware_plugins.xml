@@ -1,0 +1,9 @@
+<library path="grab_hardware">
+  <class name="grab_hardware/GrabSystemHardware"
+         type="grab_hardware::GrabSystemHardware"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      ros2_control SystemInterface hardware plugin for GRAB-ROBOT ESP32 differential drive base.
+    </description>
+  </class>
+</library>

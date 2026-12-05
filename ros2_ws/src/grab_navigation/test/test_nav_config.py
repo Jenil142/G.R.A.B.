@@ -22,6 +22,8 @@
 
 import ast
 import importlib.util
+import json
+import math
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -42,6 +44,7 @@ def test_required_assets_exist() -> None:
     expected_paths = [
         os.path.join(pkg_share, 'config', 'slam_params.yaml'),
         os.path.join(pkg_share, 'config', 'nav2_params.yaml'),
+        os.path.join(pkg_share, 'config', 'manhattan_90deg_lattice.json'),
         os.path.join(pkg_share, 'maps', 'warehouse_map.yaml'),
         os.path.join(pkg_share, 'maps', 'warehouse_map.pgm'),
         os.path.join(pkg_share, 'maps', 'slam_generated_map.yaml'),
@@ -115,19 +118,45 @@ def test_nav2_params_yaml() -> None:
         assert data[server]['ros__parameters']['enable_stamped_cmd_vel'] is True
 
     cs = data['controller_server']['ros__parameters']
+    assert cs['PathHandler']['enforce_path_rotation'] is True
+    assert cs['PathHandler']['inversion_yaw_tolerance'] >= 3.14
     assert (
         cs['FollowPath']['plugin']
+        == 'nav2_rotation_shim_controller::RotationShimController'
+    )
+    assert cs['FollowPath']['rotate_to_heading_once'] is False
+    assert cs['FollowPath']['use_path_orientations'] is True
+    primary = cs['FollowPath']['primary_controller']
+    assert (
+        primary['plugin']
         == 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
     )
-    assert 'desired_linear_vel' not in cs['FollowPath']
-    assert abs(cs['FollowPath']['max_linear_vel'] - 0.35) < 1e-6
+    assert 'desired_linear_vel' not in primary
+    assert abs(primary['max_linear_vel'] - 0.35) < 1e-6
 
     ps = data['planner_server']['ros__parameters']
-    assert ps['GridBased']['plugin'] == 'nav2_navfn_planner::NavfnPlanner'
+    assert ps['GridBased']['plugin'] == 'nav2_smac_planner::SmacPlannerLattice'
     assert ps['GridBased']['allow_unknown'] is True
-    assert ps['GridBased']['use_astar'] is True
-    assert ps['GridBased']['max_cycles_factor'] >= 8
+    assert ps['GridBased']['smooth_path'] is False
+    assert ps['GridBased']['rotation_penalty'] >= 2.0
     assert abs(ps['GridBased']['tolerance'] - 0.35) < 1e-6
+
+    lattice_path = os.path.join(pkg_share, 'config', 'manhattan_90deg_lattice.json')
+    assert os.path.isfile(lattice_path)
+    with open(lattice_path, 'r') as f:
+        lattice = json.load(f)
+    meta = lattice['lattice_metadata']
+    assert meta['motion_model'] == 'diff'
+    assert meta['num_of_headings'] == 4
+    expected_headings = [0.0, math.pi / 2.0, math.pi, 3.0 * math.pi / 2.0]
+    assert len(meta['heading_angles']) == 4
+    for actual, expected in zip(meta['heading_angles'], expected_headings):
+        assert abs(actual - expected) < 1e-9
+    assert meta['number_of_trajectories'] == len(lattice['primitives'])
+    assert len(lattice['primitives']) >= 4
+    start_indices = [p['start_angle_index'] for p in lattice['primitives']]
+    assert start_indices == sorted(start_indices)
+    assert set(start_indices) == {0, 1, 2, 3}
 
     local_cm = data['local_costmap']['local_costmap']['ros__parameters']
     global_cm = data['global_costmap']['global_costmap']['ros__parameters']
@@ -394,12 +423,18 @@ def test_rewritten_yaml_overrides() -> None:
     slam_launch = os.path.join(pkg_share, 'launch', 'slam_navigation.launch.py')
     expected_map = os.path.join(pkg_share, 'maps', 'slam_generated_map.yaml')
     expected_mask = os.path.join(pkg_share, 'maps', 'slam_generated_map_keepout.yaml')
+    expected_lattice = os.path.join(pkg_share, 'config', 'manhattan_90deg_lattice.json')
     legacy_map = os.path.join(pkg_share, 'maps', 'warehouse_playground_map.yaml')
 
     default_data, nav_nodes = _eval_launch_rewritten_yaml(nav_launch, {})
     for node_name in ('map_server', 'amcl', 'keepout_filter_mask_server'):
         assert len(nav_nodes[node_name]) == 1
         assert isinstance(nav_nodes[node_name][0], ParameterFile)
+
+    lattice_file = (
+        default_data['planner_server']['ros__parameters']['GridBased']['lattice_filepath']
+    )
+    assert isinstance(lattice_file, str) and lattice_file == expected_lattice
 
     amcl_pose = default_data['amcl']['ros__parameters']['initial_pose']
     assert isinstance(amcl_pose['x'], float) and amcl_pose['x'] == 0.0

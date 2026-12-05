@@ -1,0 +1,175 @@
+{
+  "version": 1.0,
+  "lattice_metadata": {
+    "motion_model": "diff",
+    "turning_radius": 0.05,
+    "grid_resolution": 0.05,
+    "stopping_threshold": 5,
+    "num_of_headings": 4,
+    "heading_angles": [
+      0.0,
+      1.5707963267948966,
+      3.141592653589793,
+      4.71238898038469
+    ],
+    "number_of_trajectories": 12
+  },
+  "primitives": [
+    {
+      "trajectory_id": 0,
+      "start_angle_index": 0,
+      "end_angle_index": 0,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.05,
+      "arc_length": 0.0,
+      "straight_length": 0.05,
+      "poses": [
+        [0.05, 0.0, 0.0]
+      ]
+    },
+    {
+      "trajectory_id": 1,
+      "start_angle_index": 0,
+      "end_angle_index": 1,
+      "left_turn": true,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 1.5707963267948966]
+      ]
+    },
+    {
+      "trajectory_id": 2,
+      "start_angle_index": 0,
+      "end_angle_index": 3,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 4.71238898038469]
+      ]
+    },
+    {
+      "trajectory_id": 3,
+      "start_angle_index": 1,
+      "end_angle_index": 1,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.05,
+      "arc_length": 0.0,
+      "straight_length": 0.05,
+      "poses": [
+        [0.0, 0.05, 1.5707963267948966]
+      ]
+    },
+    {
+      "trajectory_id": 4,
+      "start_angle_index": 1,
+      "end_angle_index": 2,
+      "left_turn": true,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 3.141592653589793]
+      ]
+    },
+    {
+      "trajectory_id": 5,
+      "start_angle_index": 1,
+      "end_angle_index": 0,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 0.0]
+      ]
+    },
+    {
+      "trajectory_id": 6,
+      "start_angle_index": 2,
+      "end_angle_index": 2,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.05,
+      "arc_length": 0.0,
+      "straight_length": 0.05,
+      "poses": [
+        [-0.05, 0.0, 3.141592653589793]
+      ]
+    },
+    {
+      "trajectory_id": 7,
+      "start_angle_index": 2,
+      "end_angle_index": 3,
+      "left_turn": true,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 4.71238898038469]
+      ]
+    },
+    {
+      "trajectory_id": 8,
+      "start_angle_index": 2,
+      "end_angle_index": 1,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 1.5707963267948966]
+      ]
+    },
+    {
+      "trajectory_id": 9,
+      "start_angle_index": 3,
+      "end_angle_index": 3,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.05,
+      "arc_length": 0.0,
+      "straight_length": 0.05,
+      "poses": [
+        [0.0, -0.05, 4.71238898038469]
+      ]
+    },
+    {
+      "trajectory_id": 10,
+      "start_angle_index": 3,
+      "end_angle_index": 0,
+      "left_turn": true,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 0.0]
+      ]
+    },
+    {
+      "trajectory_id": 11,
+      "start_angle_index": 3,
+      "end_angle_index": 2,
+      "left_turn": false,
+      "trajectory_radius": 0.0,
+      "trajectory_length": 0.0,
+      "arc_length": 0.0,
+      "straight_length": 0.0,
+      "poses": [
+        [0.0, 0.0, 3.141592653589793]
+      ]
+    }
+  ]
+}
