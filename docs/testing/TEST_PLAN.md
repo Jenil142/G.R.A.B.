@@ -10,7 +10,7 @@ Status: DRAFT. Pending CAD and protocol freeze.
 ## 2. Simulation Verification
 
 - URDF/TF tree validation in RViz and simulation
-- Autonomous navigation and obstacle avoidance in `simulation/warehouse_world`
+- Autonomous navigation and obstacle avoidance in `ros2_ws/src/grab_simulation/worlds/`
 - End-to-end perception and mission workflow dry runs
 
 ## 3. Hardware Integration Tests

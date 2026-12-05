@@ -10,23 +10,23 @@ Autonomous mobile warehouse robot software stack built on ROS 2 Lyrical.
 
 ```text
 GRAB-ROBOT/
-├── datasets/                   # Box detection and QR validation samples
-├── docs/                       # Architecture, interfaces, mechanical, safety, and test docs
+├── docs/                          # Architecture, interfaces, mechanical, safety, and test docs
 ├── firmware/
-│   └── grab_esp32/             # Firmware ownership boundary (maintained by teammate)
+│   └── grab_esp32/                # ESP32 real-time motor, encoder, and actuator firmware
 ├── ros2_ws/
 │   └── src/
-│       ├── grab_bringup/       # Top-level launch files and system parameters
-│       ├── grab_description/   # URDF/Xacro robot model, meshes, and RViz configs
-│       ├── grab_diagnostics/   # Health aggregation and fault monitoring
-│       ├── grab_hardware/      # ROS 2 hardware bridge to ESP32 controller
-│       ├── grab_interfaces/    # Custom ROS 2 msg, srv, and action definitions
-│       ├── grab_mission_manager/ # Behavior trees and mission state machine
-│       ├── grab_navigation/    # SLAM, Nav2, and localization configs
-│       ├── grab_perception/    # Camera pipeline, box detection, and QR decoding
-│       └── grab_simulation/    # Simulation launch and world integration
-├── simulation/
-│   └── warehouse_world/        # Standalone world, model, and texture assets
+│       ├── grab_bringup/          # Top-level simulation and real-robot launch files and configs
+│       ├── grab_diagnostics/      # Health aggregation and fault monitoring
+│       ├── grab_hardware/         # ROS 2 hardware bridge to ESP32 controller
+│       ├── grab_interfaces/       # Custom ROS 2 msg, srv, and action definitions
+│       ├── grab_mission_manager/  # Mission state machine and waypoint configs
+│       ├── grab_navigation/       # SLAM, Nav2, localization, and rack alignment
+│       ├── grab_perception/       # Camera pipeline, box detection, and QR decoding
+│       ├── grab_same_bom_description/ # Procedural hardware-BOM URDF/Xacro robot model
+│       ├── grab_simulation/       # Gazebo Sim worlds, models, controllers, and launch files
+│       └── grab_usd_description/  # Exported CAD mesh URDF/Xacro robot model
+├── tools/
+│   └── pi_deploy/                 # Raspberry Pi provisioning, sync, udev rules, and demo scripts
 └── README.md
 ```
 

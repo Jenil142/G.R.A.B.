@@ -7,7 +7,7 @@ Status: CAD-DERIVED (SolidWorks REP-103 assembly export). Actuator limits and op
 - Coordinate convention: REP-103 (+X forward, +Y left, +Z up)
 - Navigation frame chain: `map` -> `odom` -> `base_footprint` -> `base_link` (REP-105)
 - Optical camera frame convention: +Z forward out of lens, +X right, +Y down (`rpy = [-pi/2, 0, -pi/2]`)
-- Source of truth: `ros2_ws/src/grab_description/config/cad_dimensions.yaml` and `inertial_params.yaml`
+- Source of truth: `ros2_ws/src/grab_same_bom_description/config/same_bom_dimensions.yaml` and `same_bom_inertial_params.yaml` (real-robot BOM kinematics), and `ros2_ws/src/grab_usd_description/urdf/grab_usd_robot.urdf.xacro` (simulation CAD model). The table below records the baseline CAD frame hierarchy.
 
 ## 2. Frame Hierarchy
 

@@ -37,7 +37,6 @@ def test_required_assets_exist() -> None:
     """Verify all simulation config, world, model, RViz, and launch files exist."""
     pkg_share = get_package_share_directory('grab_simulation')
     expected_paths = [
-        os.path.join(pkg_share, 'config', 'controllers.yaml'),
         os.path.join(pkg_share, 'config', 'same_bom_controllers.yaml'),
         os.path.join(pkg_share, 'config', 'usd_controllers.yaml'),
         os.path.join(pkg_share, 'config', 'gz_bridge.yaml'),
@@ -108,11 +107,6 @@ def _assert_controllers_yaml(filename: str, expected_wheel_separation: float) ->
     assert mc['joints'] == ['mast_rotation_joint', 'lift_joint', 'suction_slide_joint']
     assert mc['command_interfaces'] == ['position']
     assert mc['state_interfaces'] == ['position', 'velocity']
-
-
-def test_controllers_yaml() -> None:
-    """Verify controller_manager, diff_drive_controller, and manipulator_controller params."""
-    _assert_controllers_yaml('controllers.yaml', 0.1611)
 
 
 def test_same_bom_controllers_yaml() -> None:

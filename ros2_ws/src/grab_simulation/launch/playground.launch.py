@@ -54,7 +54,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'robot_model',
             default_value='usd',
-            description='Robot URDF model: "usd", "same_bom", or "legacy".',
+            description='Robot URDF model: "usd" or "same_bom".',
         ),
         DeclareLaunchArgument(
             'world',

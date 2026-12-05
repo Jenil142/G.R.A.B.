@@ -10,14 +10,15 @@ Status: DRAFT. Pending CAD and protocol freeze.
 ## 2. Package Responsibilities
 
 - `grab_interfaces`: Custom ROS 2 messages, services, and actions
-- `grab_description`: URDF/Xacro model, collision/visual meshes, and RViz configs
+- `grab_same_bom_description`: Procedural hardware-BOM URDF/Xacro robot model and RViz configs
+- `grab_usd_description`: Exported CAD mesh URDF/Xacro robot model for simulation
 - `grab_hardware`: ROS 2 hardware bridge communicating with ESP32
 - `grab_perception`: Camera ingestion, box detection, and QR decoding
-- `grab_navigation`: SLAM, localization, and Nav2 configuration
-- `grab_mission_manager`: Behavior trees and task execution coordinator
+- `grab_navigation`: SLAM, localization, Nav2 configuration, and rack alignment
+- `grab_mission_manager`: Mission state machine and task execution coordinator
 - `grab_diagnostics`: Health aggregation and fault reporting
-- `grab_simulation`: Simulation worlds, models, and launch files
-- `grab_bringup`: Top-level system launch and parameter loading
+- `grab_simulation`: Gazebo Sim worlds, models, controllers, and launch files
+- `grab_bringup`: Top-level simulation and real-robot system launch and parameter loading
 
 ## 3. Data and Control Flow
 

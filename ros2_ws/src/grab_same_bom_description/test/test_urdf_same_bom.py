@@ -464,24 +464,3 @@ def test_gz_ros2_control_plugin_hook() -> None:
 
     urdf_real_hw = _expand_xacro(use_sim='false', controllers_file='/tmp/controllers.yaml')
     assert 'GazeboSimROS2ControlPlugin' not in urdf_real_hw
-
-
-def test_existing_packages_untouched() -> None:
-    """Verify zero files in grab_description or grab_simulation were modified."""
-    repo_root = '/home/jenil/GRAB-ROBOT'
-    if os.path.isdir(os.path.join(repo_root, '.git')):
-        res = subprocess.run(
-            [
-                'git',
-                '-C',
-                repo_root,
-                'status',
-                '--porcelain',
-                'ros2_ws/src/grab_description',
-                'ros2_ws/src/grab_simulation',
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        assert res.stdout.strip() == ''

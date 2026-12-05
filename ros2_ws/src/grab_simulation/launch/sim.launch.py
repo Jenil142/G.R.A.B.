@@ -80,7 +80,7 @@ def _launch_gazebo(context, worlds_dir, models_dir, desc_parent_shares):
 
 
 def _launch_robot_and_controllers(
-    context, sim_share, usd_desc_share, same_bom_desc_share, legacy_desc_share
+    context, sim_share, usd_desc_share, same_bom_desc_share
 ):
     """Build robot_state_publisher, entity spawn, and controllers for selected robot_model."""
     robot_model = LaunchConfiguration('robot_model').perform(context).strip().lower()
@@ -98,13 +98,10 @@ def _launch_robot_and_controllers(
         controllers_file = os.path.join(
             sim_share, 'config', 'same_bom_controllers.yaml'
         )
-    elif robot_model == 'legacy':
-        xacro_file = os.path.join(legacy_desc_share, 'urdf', 'grab.urdf.xacro')
-        controllers_file = os.path.join(sim_share, 'config', 'controllers.yaml')
     else:
         raise ValueError(
             f"Unsupported robot_model '{robot_model}'. "
-            "Expected 'usd', 'same_bom', or 'legacy'."
+            "Expected 'usd' or 'same_bom'."
         )
 
     enable_imu = LaunchConfiguration('enable_imu')
@@ -285,14 +282,12 @@ def _launch_dynamic_obstacles(context, models_dir):
 def generate_launch_description():
     """Generate launch description for Gazebo Sim, robot spawn, controllers, bridge, and RViz."""
     usd_desc_share = get_package_share_directory('grab_usd_description')
-    legacy_desc_share = get_package_share_directory('grab_description')
     same_bom_desc_share = get_package_share_directory('grab_same_bom_description')
     sim_share = get_package_share_directory('grab_simulation')
 
     desc_parent_shares = list(dict.fromkeys([
         os.path.dirname(usd_desc_share),
         os.path.dirname(same_bom_desc_share),
-        os.path.dirname(legacy_desc_share),
     ]))
     models_dir = os.path.join(sim_share, 'models')
     worlds_dir = os.path.join(sim_share, 'worlds')
@@ -331,8 +326,8 @@ def generate_launch_description():
             'robot_model',
             default_value='usd',
             description=(
-                'Robot URDF model: "usd" (exported from Isaac Lab grab_robot.usd), '
-                '"same_bom" (procedural hardware BOM), or "legacy" (grab_description).'
+                'Robot URDF model: "usd" (exported CAD meshes) or '
+                '"same_bom" (procedural hardware BOM).'
             ),
         ),
         DeclareLaunchArgument(
@@ -370,7 +365,7 @@ def generate_launch_description():
         ),
         OpaqueFunction(
             function=_launch_robot_and_controllers,
-            args=[sim_share, usd_desc_share, same_bom_desc_share, legacy_desc_share],
+            args=[sim_share, usd_desc_share, same_bom_desc_share],
         ),
         OpaqueFunction(
             function=_launch_dynamic_obstacles,

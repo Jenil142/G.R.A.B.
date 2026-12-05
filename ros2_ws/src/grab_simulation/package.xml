@@ -12,7 +12,6 @@
   <exec_depend>controller_manager</exec_depend>
   <exec_depend>diff_drive_controller</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
-  <exec_depend>grab_description</exec_depend>
   <exec_depend>grab_same_bom_description</exec_depend>
   <exec_depend>grab_usd_description</exec_depend>
   <exec_depend>gz_ros2_control</exec_depend>
