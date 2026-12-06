@@ -65,19 +65,19 @@ class GazeboVacuumBridge(Node):
             self.declare_parameter('attach_radius_m', 0.18).value
         )
         self.box_depth_offset_m = float(
-            self.declare_parameter('box_depth_offset_m', 0.06).value
+            self.declare_parameter('box_depth_offset_m', 0.062).value
         )
-        # Keep attached box center strictly above TCP so box bottom clears carriage plate
-        # (for 0.12 m box & 43.13 mm TCP-above-plate: 0.060 - 0.04313 + 0.002 = 0.0189 m)
+        # Keep attached box center above TCP so box bottom clears carriage plate
+        # even with inter-tick gravity (~8 mm clearance above plate at 30 Hz)
         self.min_box_z_offset_m = float(
-            self.declare_parameter('min_box_z_offset_m', 0.0189).value
+            self.declare_parameter('min_box_z_offset_m', 0.025).value
         )
         self.max_box_z_offset_m = float(
             self.declare_parameter('max_box_z_offset_m', 0.045).value
         )
         self.box_prefix = str(self.declare_parameter('box_prefix', 'qr_box').value)
         self.update_rate_hz = float(
-            self.declare_parameter('update_rate_hz', 25.0).value
+            self.declare_parameter('update_rate_hz', 30.0).value
         )
         self.dynamic_pose_topic = str(
             self.declare_parameter(

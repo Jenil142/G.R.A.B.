@@ -56,8 +56,8 @@ gazebo_vacuum_bridge:
     tcp_frame: "suction_tcp_frame"
     world_frame: "odom"
     attach_radius_m: 0.18
-    box_depth_offset_m: 0.06
-    min_box_z_offset_m: 0.0189
+    box_depth_offset_m: 0.062
+    min_box_z_offset_m: 0.025
     max_box_z_offset_m: 0.045
     box_prefix: "qr_box"
-    update_rate_hz: 25.0
+    update_rate_hz: 30.0

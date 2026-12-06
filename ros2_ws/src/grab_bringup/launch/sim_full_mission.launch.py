@@ -150,12 +150,19 @@ def generate_launch_description():
         ),
     )
 
+    qr_size_m_expr = PythonExpression([
+        "0.074 if '", world_launch, "'.strip().lower() == 'playground' else 0.090"
+    ])
+
     qr_decoder_node = Node(
         package='grab_perception',
         executable='qr_decoder_node',
         name='qr_decoder',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{
+            'use_sim_time': True,
+            'qr_size_m': ParameterValue(qr_size_m_expr, value_type=float),
+        }],
         condition=IfCondition(use_qr_decoder),
     )
 
