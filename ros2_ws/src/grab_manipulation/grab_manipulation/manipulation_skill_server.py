@@ -94,11 +94,17 @@ class ManipulationSkillServer(Node):
         self.shelf_lift_clearance_m = float(
             self.declare_parameter('shelf_lift_clearance_m', 0.025).value
         )
+        self.plate_pick_clearance_m = float(
+            self.declare_parameter('plate_pick_clearance_m', 0.002).value
+        )
+        self.qr_pose_freshness_sec = float(
+            self.declare_parameter('qr_pose_freshness_sec', 2.0).value
+        )
         self.slab_approach_clearance_m = float(
-            self.declare_parameter('slab_approach_clearance_m', 0.035).value
+            self.declare_parameter('slab_approach_clearance_m', 0.014).value
         )
         self.slab_release_clearance_m = float(
-            self.declare_parameter('slab_release_clearance_m', 0.008).value
+            self.declare_parameter('slab_release_clearance_m', 0.006).value
         )
         self.mast_tolerance_rad = float(
             self.declare_parameter('mast_tolerance_rad', 0.04).value
@@ -154,6 +160,15 @@ class ManipulationSkillServer(Node):
             ),
             slide_min_m=float(self.declare_parameter('slide_min_m', 0.0).value),
             slide_max_m=float(self.declare_parameter('slide_max_m', 0.165).value),
+            carriage_plate_top_z_offset_m=float(
+                self.declare_parameter('carriage_plate_top_z_offset_m', -0.023).value
+            ),
+            carriage_plate_thickness_m=float(
+                self.declare_parameter('carriage_plate_thickness_m', 0.004).value
+            ),
+            qr_label_vertical_bias_m=float(
+                self.declare_parameter('qr_label_vertical_bias_m', 0.0045).value
+            ),
         )
 
         self._policy: ManipulatorPolicy = create_policy(
@@ -415,36 +430,41 @@ class ManipulationSkillServer(Node):
         return bool(res is not None and res.success)
 
     def _resolve_target_box_base_xyz(
-        self, goal: PickBox.Goal
+        self, goal: PickBox.Goal, box_height_m: float
     ) -> tuple[float, float, float]:
+        """Resolve geometric 3D box center in base_footprint (preferring fresh QR pose)."""
         mast_p, _, lift_p, _, _ = self._get_joint_snapshot()
 
-        if goal.has_target_pose:
-            frame = (goal.target_frame or self.base_frame).strip()
-            px = float(goal.target_box_position.x)
-            py = float(goal.target_box_position.y)
-            pz = float(goal.target_box_position.z)
-            if frame == 'camera_optical_frame':
-                return self._geom.camera_optical_to_base_footprint(
-                    px, py, pz, mast_p, lift_p
-                )
-            return px, py, pz
-
+        # 1. Prefer a fresh post-alignment QR pose from /grab/qr_target_pose
         with self._state_lock:
             latest = self._latest_qr_pose
 
-        if latest is not None and (time.monotonic() - latest[1]) <= 3.0:
+        if latest is not None and (time.monotonic() - latest[1]) <= self.qr_pose_freshness_sec:
             pose_msg = latest[0]
-            return self._geom.camera_optical_to_base_footprint(
+            bx, by, bz = self._geom.camera_optical_to_base_footprint(
                 pose_msg.pose.position.x,
                 pose_msg.pose.position.y,
                 pose_msg.pose.position.z,
                 mast_p,
                 lift_p,
             )
+            return bx, by, bz - self._geom.qr_label_vertical_bias_m
 
-        # Fallback: directly in front of mast at current carriage height
-        fallback_z = self._geom.tcp_z_from_lift(lift_p)
+        # 2. Fall back to the goal's verified QR pose (captured during DETECT_AND_VERIFY)
+        if goal.has_target_pose:
+            frame = (goal.target_frame or self.base_frame).strip()
+            px = float(goal.target_box_position.x)
+            py = float(goal.target_box_position.y)
+            pz = float(goal.target_box_position.z)
+            if frame == 'camera_optical_frame':
+                bx, by, bz = self._geom.camera_optical_to_base_footprint(
+                    px, py, pz, mast_p, lift_p
+                )
+                return bx, by, bz - self._geom.qr_label_vertical_bias_m
+            return px, py, pz
+
+        # 3. Fallback: box resting flush on current carriage plate height
+        fallback_z = self._geom.plate_top_z_from_lift(lift_p) + 0.5 * float(box_height_m)
         return (self._geom.mast_x_m + 0.22, 0.0, fallback_z)
 
     def _execute_pick(self, goal_handle) -> PickBox.Result:
@@ -468,7 +488,7 @@ class ManipulationSkillServer(Node):
             )
 
             self._policy.reset()
-            target_x, target_y, target_z = self._resolve_target_box_base_xyz(goal)
+            target_x, target_y, target_z = self._resolve_target_box_base_xyz(goal, box_h)
             with self._state_lock:
                 self._active_target_xyz = (target_x, target_y, target_z)
 
@@ -477,9 +497,23 @@ class ManipulationSkillServer(Node):
             pick_mast = self._geom.forward_mast_target(
                 cur_mast, pick_heading, self.mast_tolerance_rad
             )
-            pick_lift = self._geom.lift_from_tcp_z(target_z)
+            # Align carriage support plate top flush/just below box base so the box slides
+            # cleanly onto the plate instead of catching the plate lip and falling.
+            pick_lift = self._geom.lift_for_box_pick(
+                box_center_z_m=target_z,
+                box_height_m=box_h,
+                plate_clearance_below_base_m=self.plate_pick_clearance_m,
+            )
             pick_slide = self._geom.slide_for_base_point(
                 target_x, target_y, box_depth_m=self.default_box_depth_m
+            )
+
+            self.get_logger().info(
+                f'PickBox geometry: box_center_z={target_z:.4f} m, '
+                f'box_base_z={target_z - 0.5 * box_h:.4f} m, '
+                f'plate_top_z={self._geom.plate_top_z_from_lift(pick_lift):.4f} m, '
+                f'tcp_z={self._geom.tcp_z_from_lift(pick_lift):.4f} m, '
+                f'pick_lift={pick_lift:.4f} m, pick_slide={pick_slide:.4f} m'
             )
 
             slab_heading = self._geom.rear_slab_mast_angle()
@@ -489,19 +523,13 @@ class ManipulationSkillServer(Node):
             stow_mast = self._geom.forward_mast_target(
                 slab_mast, 0.0, self.mast_tolerance_rad
             )
-            slab_approach_lift = self._geom.lift_from_tcp_z(
-                self._geom.slab_box_center_z(
-                    slab_height_m=slab_h,
-                    box_height_m=box_h,
-                    clearance_m=self.slab_approach_clearance_m,
-                )
+            slab_approach_lift = self._geom.lift_for_slab_drop(
+                slab_height_m=slab_h,
+                clearance_above_slab_m=self.slab_approach_clearance_m,
             )
-            slab_release_lift = self._geom.lift_from_tcp_z(
-                self._geom.slab_box_center_z(
-                    slab_height_m=slab_h,
-                    box_height_m=box_h,
-                    clearance_m=self.slab_release_clearance_m,
-                )
+            slab_release_lift = self._geom.lift_for_slab_drop(
+                slab_height_m=slab_h,
+                clearance_above_slab_m=self.slab_release_clearance_m,
             )
             slab_slide = self._geom.rear_slab_slide_extension(
                 box_depth_m=self.default_box_depth_m
@@ -557,13 +585,21 @@ class ManipulationSkillServer(Node):
             if self.require_vacuum_attachment and not attached:
                 return _fail('Vacuum engaged but no box attachment confirmed')
 
-            # 4. Lift slightly off shelf and retract suction slide
-            _pub_fb('RETRACT_FROM_RACK', 0.50)
+            # 4a. Retract suction slide horizontally at pick_lift first so the box slides
+            #     cleanly off the shelf onto the carriage plate without hitting the upper shelf.
+            _pub_fb('RETRACT_FROM_RACK', 0.48)
+            if not self._send_trajectory_sync(
+                pick_mast, pick_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
+            ):
+                return _fail('Failed retracting box onto carriage plate')
+
+            # 4b. Lift slightly clear now that the box is seated on the carriage plate
+            _pub_fb('RETRACT_FROM_RACK', 0.55)
             clear_lift = self._geom.clamp_lift(pick_lift + self.shelf_lift_clearance_m)
             if not self._send_trajectory_sync(
-                pick_mast, clear_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
+                pick_mast, clear_lift, 0.0, 0.6, goal_handle, deadline
             ):
-                return _fail('Failed during RETRACT_FROM_RACK')
+                return _fail('Failed lifting clear after RETRACT_FROM_RACK')
 
             # 5. Rotate mast 180 deg & move lift to rear slab approach height (RL DOFs)
             if not self._drive_mast_lift_with_policy(
@@ -648,17 +684,17 @@ class ManipulationSkillServer(Node):
             front_mast = self._geom.forward_mast_target(
                 slab_mast, 0.0, self.mast_tolerance_rad
             )
-            slab_pick_lift = self._geom.lift_from_tcp_z(
-                self._geom.slab_box_center_z(slab_height_m=slab_h, box_height_m=box_h)
-            )
-            slab_clear_lift = self._geom.clamp_lift(
-                slab_pick_lift + self.slab_approach_clearance_m
+            slab_pick_lift = self._geom.lift_for_slab_pick(slab_height_m=slab_h)
+            slab_clear_lift = self._geom.lift_for_slab_drop(
+                slab_height_m=slab_h,
+                clearance_above_slab_m=self.slab_approach_clearance_m,
             )
             slab_slide = self._geom.rear_slab_slide_extension(
                 box_depth_m=self.default_box_depth_m
             )
-            dropoff_lift = self._geom.lift_from_tcp_z(
-                dropoff_h + 0.5 * box_h + self.slab_release_clearance_m
+            dropoff_lift = self._geom.lift_for_slab_drop(
+                slab_height_m=dropoff_h,
+                clearance_above_slab_m=self.slab_release_clearance_m,
             )
             dropoff_slide = self._geom.clamp_slide(0.11)
 
@@ -695,7 +731,7 @@ class ManipulationSkillServer(Node):
             ):
                 return _fail('Failed during ROTATE_TO_SLAB')
 
-            # 2. Extend to slab box, engage vacuum, lift & retract
+            # 2. Extend to slab box, engage vacuum, retract onto plate, then lift clear
             _pub_fb('PICK_FROM_SLAB', 0.32)
             if not self._send_trajectory_sync(
                 slab_mast, slab_pick_lift, slab_slide, self.slide_segment_sec,
@@ -706,10 +742,15 @@ class ManipulationSkillServer(Node):
                 return _fail('Failed engaging vacuum on rear slab box')
             time.sleep(max(0.05, self.vacuum_dwell_sec))
             if not self._send_trajectory_sync(
-                slab_mast, slab_clear_lift, 0.0, self.slide_segment_sec,
+                slab_mast, slab_pick_lift, 0.0, self.slide_segment_sec,
                 goal_handle, deadline,
             ):
-                return _fail('Failed retracting box from rear slab')
+                return _fail('Failed pulling box onto carriage plate from rear slab')
+            if not self._send_trajectory_sync(
+                slab_mast, slab_clear_lift, 0.0, 0.6,
+                goal_handle, deadline,
+            ):
+                return _fail('Failed lifting clear from rear slab')
 
             # 3. Rotate forward (continuing 360-deg cycle) to dropoff orientation
             if not self._drive_mast_lift_with_policy(
@@ -847,6 +888,30 @@ class ManipulationSkillServer(Node):
         txt_m.color.a = 0.95
         txt_m.text = f'{self._policy.name} | {phase} | VAC={"ON" if vac else "OFF"}'
         markers.markers.append(txt_m)
+
+        # Marker 4: Carriage support plate reference (verify flush with box base in RViz2)
+        plate_m = Marker()
+        plate_m.header.frame_id = 'lift_carriage_link'
+        plate_m.header.stamp = now
+        plate_m.ns = 'grab_manipulation'
+        plate_m.id = 4
+        plate_m.type = Marker.CUBE
+        plate_m.action = Marker.ADD
+        plate_m.pose.position.x = 0.0975
+        plate_m.pose.position.y = 0.0
+        plate_m.pose.position.z = (
+            self._geom.carriage_plate_top_z_offset_m
+            - 0.5 * self._geom.carriage_plate_thickness_m
+        )
+        plate_m.pose.orientation.w = 1.0
+        plate_m.scale.x = 0.115
+        plate_m.scale.y = 0.148
+        plate_m.scale.z = self._geom.carriage_plate_thickness_m
+        plate_m.color.r = 0.2
+        plate_m.color.g = 0.95
+        plate_m.color.b = 0.45
+        plate_m.color.a = 0.75
+        markers.markers.append(plate_m)
 
         self.marker_pub.publish(markers)
 

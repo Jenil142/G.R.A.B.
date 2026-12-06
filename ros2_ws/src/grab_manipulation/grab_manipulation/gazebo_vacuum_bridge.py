@@ -67,6 +67,14 @@ class GazeboVacuumBridge(Node):
         self.box_depth_offset_m = float(
             self.declare_parameter('box_depth_offset_m', 0.06).value
         )
+        # Keep attached box center strictly above TCP so box bottom clears carriage plate
+        # (for 0.12 m box & 43.13 mm TCP-above-plate: 0.060 - 0.04313 + 0.002 = 0.0189 m)
+        self.min_box_z_offset_m = float(
+            self.declare_parameter('min_box_z_offset_m', 0.0189).value
+        )
+        self.max_box_z_offset_m = float(
+            self.declare_parameter('max_box_z_offset_m', 0.045).value
+        )
         self.box_prefix = str(self.declare_parameter('box_prefix', 'qr_box').value)
         self.update_rate_hz = float(
             self.declare_parameter('update_rate_hz', 25.0).value
@@ -80,6 +88,7 @@ class GazeboVacuumBridge(Node):
         self._lock = threading.Lock()
         self._vacuum_on = False
         self._attached_model: str | None = None
+        self._attached_z_offset_m: float = self.min_box_z_offset_m
         self._box_poses: dict[str, tuple[float, float, float]] = {}
 
         self._tf_buffer = tf2_ros.Buffer()
@@ -163,16 +172,27 @@ class GazeboVacuumBridge(Node):
 
         tcp_pose = self._lookup_tcp_pose()
         attached_name = None
+        z_offset = self.min_box_z_offset_m
         if tcp_pose is not None:
             attached_name = self._find_nearest_box(tcp_pose[0], tcp_pose[1], tcp_pose[2])
+            if attached_name is not None:
+                with self._lock:
+                    box_xyz = self._box_poses.get(attached_name)
+                if box_xyz is not None:
+                    raw_dz = float(box_xyz[2]) - float(tcp_pose[2])
+                    z_offset = max(
+                        self.min_box_z_offset_m,
+                        min(self.max_box_z_offset_m, raw_dz),
+                    )
 
         with self._lock:
             self._vacuum_on = True
             self._attached_model = attached_name
+            self._attached_z_offset_m = z_offset
 
         response.success = True
         response.message = (
-            f'Vacuum ON; attached to {attached_name}'
+            f'Vacuum ON; attached to {attached_name} (z_offset={z_offset:.4f} m)'
             if attached_name
             else 'Vacuum ON; no box within attach_radius_m'
         )
@@ -221,6 +241,7 @@ class GazeboVacuumBridge(Node):
         with self._lock:
             vac_on = self._vacuum_on
             attached = self._attached_model
+            z_offset = self._attached_z_offset_m
 
         state_msg = Bool()
         state_msg.data = vac_on
@@ -238,7 +259,7 @@ class GazeboVacuumBridge(Node):
             return
         tx, ty, tz, qx, qy, qz, qw = tcp_pose
         ox, oy, oz = rotate_vector_by_quaternion(
-            self.box_depth_offset_m, 0.0, 0.0, qx, qy, qz, qw
+            self.box_depth_offset_m, 0.0, z_offset, qx, qy, qz, qw
         )
         self._set_gz_entity_pose(
             attached, tx + ox, ty + oy, tz + oz, qx, qy, qz, qw

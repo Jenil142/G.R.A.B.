@@ -19,6 +19,9 @@ manipulation_skill_server:
     mast_x_m: 0.09392237
     lift_zero_tcp_z_m: 0.48400
     tcp_base_radial_m: 0.048
+    carriage_plate_top_z_offset_m: -0.023
+    carriage_plate_thickness_m: 0.004
+    qr_label_vertical_bias_m: 0.0045
     default_box_height_m: 0.12
     default_box_depth_m: 0.12
     default_dropoff_height_m: 0.35
@@ -35,9 +38,11 @@ manipulation_skill_server:
     slide_max_m: 0.165
 
     # Operational clearances & tolerances (minimal deterministic plumbing)
+    plate_pick_clearance_m: 0.002
+    qr_pose_freshness_sec: 2.0
     shelf_lift_clearance_m: 0.025
-    slab_approach_clearance_m: 0.035
-    slab_release_clearance_m: 0.008
+    slab_approach_clearance_m: 0.014
+    slab_release_clearance_m: 0.006
     mast_tolerance_rad: 0.04
     lift_tolerance_m: 0.008
     vacuum_dwell_sec: 0.45
@@ -52,5 +57,7 @@ gazebo_vacuum_bridge:
     world_frame: "odom"
     attach_radius_m: 0.18
     box_depth_offset_m: 0.06
+    min_box_z_offset_m: 0.0189
+    max_box_z_offset_m: 0.045
     box_prefix: "qr_box"
     update_rate_hz: 25.0

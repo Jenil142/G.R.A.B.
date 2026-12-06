@@ -57,23 +57,42 @@ class _MockOnnxSession:
 
 
 def test_geometry_l1_l2_and_rear_slab_33_31cm() -> None:
-    """Verify CAD kinematics cover L1, L2, and 33.31 cm rear slab within URDF limits."""
+    """Verify CAD plate-aligned pick heights (L1/L2) and 33.31 cm rear slab clearance."""
     geom = ManipulatorGeometry()
 
-    # L1 box center at 0.41 m, L2 box center at 0.56 m
-    lift_l1 = geom.lift_from_tcp_z(0.41)
-    lift_l2 = geom.lift_from_tcp_z(0.56)
-    assert geom.lift_min_m <= lift_l1 <= geom.lift_max_m
-    assert geom.lift_min_m <= lift_l2 <= geom.lift_max_m
-    assert geom.tcp_z_from_lift(lift_l1) == pytest.approx(0.41, abs=1e-4)
-    assert geom.tcp_z_from_lift(lift_l2) == pytest.approx(0.56, abs=1e-4)
+    # Plate top at lift=0 is 0.440874 m; suction TCP is 43.13 mm above plate top.
+    assert geom.lift_zero_plate_top_z_m == pytest.approx(0.44087433, abs=1e-5)
+    assert geom.tcp_above_plate_m == pytest.approx(0.04312567, abs=1e-5)
 
-    # Rear slab at 33.31 cm with 12 cm box -> center Z = 0.3931 m
-    slab_z = geom.slab_box_center_z(slab_height_m=0.3331, box_height_m=0.12)
-    assert slab_z == pytest.approx(0.3931, abs=1e-6)
-    slab_lift = geom.lift_from_tcp_z(slab_z)
-    assert geom.lift_min_m <= slab_lift <= geom.lift_max_m
-    assert geom.tcp_z_from_lift(slab_lift) == pytest.approx(0.3931, abs=1e-4)
+    # L1 box (shelf top / base = 0.35 m, center = 0.41 m, height = 0.12 m)
+    lift_l1 = geom.lift_for_box_pick(box_center_z_m=0.41, box_height_m=0.12)
+    plate_l1 = geom.plate_top_z_from_lift(lift_l1)
+    tcp_l1 = geom.tcp_z_from_lift(lift_l1)
+    assert geom.lift_min_m <= lift_l1 <= geom.lift_max_m
+    assert plate_l1 <= 0.35  # Plate MUST NOT be higher than box base (0.35 m)!
+    assert plate_l1 == pytest.approx(0.348, abs=1e-4)
+    assert 0.35 + 0.02 < tcp_l1 < 0.47 - 0.02  # Suction cup cleanly on front face
+
+    # L2 box (shelf top / base = 0.50 m, center = 0.56 m, height = 0.12 m)
+    lift_l2 = geom.lift_for_box_pick(box_center_z_m=0.56, box_height_m=0.12)
+    plate_l2 = geom.plate_top_z_from_lift(lift_l2)
+    tcp_l2 = geom.tcp_z_from_lift(lift_l2)
+    assert geom.lift_min_m <= lift_l2 <= geom.lift_max_m
+    assert plate_l2 <= 0.50  # Plate MUST NOT be higher than box base (0.50 m)!
+    assert plate_l2 == pytest.approx(0.498, abs=1e-4)
+    assert 0.50 + 0.02 < tcp_l2 < 0.62 - 0.02  # Suction cup cleanly on front face
+
+    # Attached box vertical offset keeps box bottom strictly above carriage plate top
+    box_z_above_tcp = geom.box_center_z_above_tcp(box_height_m=0.12, plate_margin_m=0.002)
+    box_bottom_on_plate = (tcp_l1 + box_z_above_tcp) - 0.06
+    assert box_bottom_on_plate == pytest.approx(plate_l1 + 0.002, abs=1e-5)
+
+    # Rear slab at 33.31 cm: approach & release clear Bay 1 (0.3331 m) and Bay 2 (0.4784 m)
+    slab_approach = geom.lift_for_slab_drop(slab_height_m=0.3331, clearance_above_slab_m=0.014)
+    slab_release = geom.lift_for_slab_drop(slab_height_m=0.3331, clearance_above_slab_m=0.006)
+    assert geom.lift_min_m <= slab_release <= slab_approach <= geom.lift_max_m
+    assert geom.plate_top_z_from_lift(slab_release) - geom.carriage_plate_thickness_m > 0.3331
+    assert geom.plate_top_z_from_lift(slab_approach) + 0.12 < 0.4784
 
     # Mast rotates ~180 deg to face rear slab, slide reaches within [0, 0.165] m
     slab_mast = geom.rear_slab_mast_angle()

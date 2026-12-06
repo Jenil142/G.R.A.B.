@@ -52,6 +52,19 @@ class ManipulatorGeometry:
     camera_x_offset_m: float = 0.041
     camera_z_offset_m: float = 0.00082566
     lift_zero_carriage_z_m: float = 0.46387433
+    carriage_plate_top_z_offset_m: float = -0.023
+    carriage_plate_thickness_m: float = 0.004
+    qr_label_vertical_bias_m: float = 0.0045
+
+    @property
+    def lift_zero_plate_top_z_m(self) -> float:
+        """Return carriage support plate top surface Z in base_footprint at lift_joint=0."""
+        return self.lift_zero_carriage_z_m + self.carriage_plate_top_z_offset_m
+
+    @property
+    def tcp_above_plate_m(self) -> float:
+        """Return vertical distance from carriage plate top surface up to suction TCP."""
+        return self.lift_zero_tcp_z_m - self.lift_zero_plate_top_z_m
 
     def clamp_mast(self, angle_rad: float) -> float:
         """Clamp mast_rotation_joint angle (unbounded when mast_continuous is True)."""
@@ -93,6 +106,73 @@ class ManipulatorGeometry:
     def lift_from_tcp_z(self, target_tcp_z_m: float) -> float:
         """Compute clamped lift_joint setpoint to place suction_tcp_frame at target Z."""
         return self.clamp_lift(float(target_tcp_z_m) - self.lift_zero_tcp_z_m)
+
+    def plate_top_z_from_lift(self, lift_m: float) -> float:
+        """Compute carriage support plate top Z in base_footprint for a lift_joint value."""
+        return self.lift_zero_plate_top_z_m + float(lift_m)
+
+    def lift_from_plate_top_z(self, target_plate_top_z_m: float) -> float:
+        """Compute clamped lift_joint setpoint to place carriage plate top at target Z."""
+        return self.clamp_lift(
+            float(target_plate_top_z_m) - self.lift_zero_plate_top_z_m
+        )
+
+    def lift_for_box_pick(
+        self,
+        box_center_z_m: float,
+        box_height_m: float = 0.12,
+        plate_clearance_below_base_m: float = 0.002,
+    ) -> float:
+        """Compute lift_joint so the carriage plate top sits flush/below the box base.
+
+        Aligning the support plate top to (box_base_z - plate_clearance_below_base_m)
+        ensures the box slides smoothly onto the carriage plate when pulled by suction,
+        rather than catching the front edge of an overly high plate and falling.
+        """
+        box_base_z = float(box_center_z_m) - 0.5 * float(box_height_m)
+        desired_plate_top_z = box_base_z - max(0.0, float(plate_clearance_below_base_m))
+        return self.lift_from_plate_top_z(desired_plate_top_z)
+
+    def lift_for_slab_drop(
+        self,
+        slab_height_m: float | None = None,
+        clearance_above_slab_m: float = 0.008,
+    ) -> float:
+        """Compute lift_joint so carriage plate clears the rear slab for dropping a box."""
+        slab_z = (
+            self.rear_slab_height_m
+            if slab_height_m is None or slab_height_m <= 0.0
+            else float(slab_height_m)
+        )
+        return self.lift_from_plate_top_z(slab_z + float(clearance_above_slab_m))
+
+    def lift_for_slab_pick(
+        self,
+        slab_height_m: float | None = None,
+        plate_bottom_clearance_m: float = 0.001,
+    ) -> float:
+        """Compute lift_joint so carriage plate bottom clears rear slab when retrieving."""
+        slab_z = (
+            self.rear_slab_height_m
+            if slab_height_m is None or slab_height_m <= 0.0
+            else float(slab_height_m)
+        )
+        # Keep bottom of carriage plate >= slab_z + plate_bottom_clearance_m
+        target_plate_top_z = (
+            slab_z + self.carriage_plate_thickness_m + max(0.0, float(plate_bottom_clearance_m))
+        )
+        return self.lift_from_plate_top_z(target_plate_top_z)
+
+    def box_center_z_above_tcp(
+        self,
+        box_height_m: float = 0.12,
+        plate_margin_m: float = 0.002,
+    ) -> float:
+        """Return box center Z offset above suction_tcp_frame when seated on the plate."""
+        return max(
+            0.0,
+            0.5 * float(box_height_m) - self.tcp_above_plate_m + float(plate_margin_m),
+        )
 
     def slab_box_center_z(
         self,
