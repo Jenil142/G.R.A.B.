@@ -1,0 +1,56 @@
+manipulation_skill_server:
+  ros__parameters:
+    # Policy selection for RL-controlled DOFs (mast_rotation_joint, lift_joint):
+    #   - "kinematic_baseline": non-hardcoded proportional kinematic tracker
+    #   - "onnx_rl": Isaac Lab exported ONNX policy (.onnx)
+    policy_type: "kinematic_baseline"
+    policy_path: ""
+    policy_action_mode: "delta"
+    policy_mast_scale: 0.25
+    policy_lift_scale: 0.03
+    control_rate_hz: 10.0
+
+    # Robot geometry (defaults match grab_usd_description CAD)
+    base_frame: "base_footprint"
+    tcp_frame: "suction_tcp_frame"
+    rear_slab_height_m: 0.3331
+    rear_slab_x_m: -0.12107321
+    rear_slab_y_m: 0.00003599
+    mast_x_m: 0.09392237
+    lift_zero_tcp_z_m: 0.48400
+    tcp_base_radial_m: 0.048
+    default_box_height_m: 0.12
+    default_box_depth_m: 0.12
+    default_dropoff_height_m: 0.35
+
+    # Joint limits (safety clamp, matching grab_usd_robot.urdf.xacro)
+    # mast_rotation_joint uses continuous unidirectional 360-deg forward rotation (no motor reversal)
+    mast_continuous: true
+    mast_unidirectional: true
+    mast_min_rad: -3.14159265
+    mast_max_rad: 3.14159265
+    lift_min_m: -0.171874
+    lift_max_m: 0.139426
+    slide_min_m: 0.0
+    slide_max_m: 0.165
+
+    # Operational clearances & tolerances (minimal deterministic plumbing)
+    shelf_lift_clearance_m: 0.025
+    slab_approach_clearance_m: 0.035
+    slab_release_clearance_m: 0.008
+    mast_tolerance_rad: 0.04
+    lift_tolerance_m: 0.008
+    vacuum_dwell_sec: 0.45
+    slide_segment_sec: 1.0
+    stow_lift_m: 0.0
+    require_vacuum_attachment: false
+
+gazebo_vacuum_bridge:
+  ros__parameters:
+    world_name: "warehouse_playground"
+    tcp_frame: "suction_tcp_frame"
+    world_frame: "odom"
+    attach_radius_m: 0.18
+    box_depth_offset_m: 0.06
+    box_prefix: "qr_box"
+    update_rate_hz: 25.0

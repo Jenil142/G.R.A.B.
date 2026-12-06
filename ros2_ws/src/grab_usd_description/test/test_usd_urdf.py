@@ -160,9 +160,10 @@ def test_exported_kinematics_meshes_and_mass() -> None:
     assert float(suc_lim.attrib['lower']) == pytest.approx(0.0, abs=1e-6)
     assert float(suc_lim.attrib['upper']) == pytest.approx(0.165, abs=1e-5)
 
+    assert joints['mast_rotation_joint'].attrib['type'] == 'continuous'
     mast_lim = joints['mast_rotation_joint'].find('limit')
-    assert float(mast_lim.attrib['lower']) == pytest.approx(-3.14159265, abs=1e-4)
-    assert float(mast_lim.attrib['upper']) == pytest.approx(3.14159265, abs=1e-4)
+    assert float(mast_lim.attrib['effort']) == pytest.approx(0.412, abs=1e-4)
+    assert float(mast_lim.attrib['velocity']) == pytest.approx(1.57079633, abs=1e-4)
 
     for frame_name in (
         'base_footprint',

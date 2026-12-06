@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Executable entry point for grab_manipulation manipulation_skill_server."""
+
+from grab_manipulation.manipulation_skill_server import main
+
+if __name__ == '__main__':
+    main()

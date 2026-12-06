@@ -39,6 +39,7 @@ def generate_launch_description():
     sim_share = FindPackageShare('grab_simulation')
     nav_share = FindPackageShare('grab_navigation')
     mission_share = FindPackageShare('grab_mission_manager')
+    manip_share = FindPackageShare('grab_manipulation')
 
     default_map = PathJoinSubstitution([nav_share, 'maps', 'slam_generated_map.yaml'])
     default_keepout = PathJoinSubstitution(
@@ -46,6 +47,9 @@ def generate_launch_description():
     )
     default_waypoints = PathJoinSubstitution(
         [mission_share, 'config', 'mission_waypoints.yaml']
+    )
+    default_manip_params = PathJoinSubstitution(
+        [manip_share, 'config', 'manipulation_params.yaml']
     )
 
     world_launch = LaunchConfiguration('world_launch')
@@ -66,6 +70,10 @@ def generate_launch_description():
     dry_run_mode = LaunchConfiguration('dry_run_mode')
     require_qr_verification = LaunchConfiguration('require_qr_verification')
     waypoints_file = LaunchConfiguration('waypoints_file')
+    use_manipulation_skills = LaunchConfiguration('use_manipulation_skills')
+    policy_type = LaunchConfiguration('policy_type')
+    policy_path = LaunchConfiguration('policy_path')
+    rear_slab_height_m = LaunchConfiguration('rear_slab_height_m')
 
     sim_world = GroupAction(
         scoped=True,
@@ -163,8 +171,65 @@ def generate_launch_description():
             'require_qr_verification': ParameterValue(
                 require_qr_verification, value_type=bool
             ),
+            'use_manipulation_skills': ParameterValue(
+                use_manipulation_skills, value_type=bool
+            ),
+            'rear_slab_height_m': ParameterValue(rear_slab_height_m, value_type=float),
         }],
         condition=IfCondition(use_mission_manager),
+    )
+
+    gz_world_name = PythonExpression([
+        "'warehouse_playground' if '", world_launch, "'.strip().lower() == 'playground' else 'warehouse'"
+    ])
+
+    manipulation_skill_server_node = Node(
+        package='grab_manipulation',
+        executable='manipulation_skill_server',
+        name='manipulation_skill_server',
+        output='screen',
+        parameters=[
+            default_manip_params,
+            {
+                'use_sim_time': True,
+                'policy_type': policy_type,
+                'policy_path': policy_path,
+                'rear_slab_height_m': ParameterValue(rear_slab_height_m, value_type=float),
+            },
+        ],
+        condition=IfCondition(use_manipulation_skills),
+    )
+
+    gazebo_vacuum_bridge_node = Node(
+        package='grab_manipulation',
+        executable='gazebo_vacuum_bridge',
+        name='gazebo_vacuum_bridge',
+        output='screen',
+        parameters=[
+            default_manip_params,
+            {
+                'use_sim_time': True,
+                'world_name': gz_world_name,
+            },
+        ],
+        condition=IfCondition(use_manipulation_skills),
+    )
+
+    dynamic_pose_bridge_node = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        name='gz_dynamic_pose_bridge',
+        arguments=[
+            PythonExpression([
+                "'/world/' + ('warehouse_playground' if '",
+                world_launch,
+                "'.strip().lower() == 'playground' else 'warehouse') + "
+                "'/dynamic_pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V'"
+            ])
+        ],
+        parameters=[{'use_sim_time': True}],
+        output='screen',
+        condition=IfCondition(use_manipulation_skills),
     )
 
     return LaunchDescription([
@@ -258,10 +323,33 @@ def generate_launch_description():
             default_value=default_waypoints,
             description='Path to mission_waypoints.yaml.',
         ),
+        DeclareLaunchArgument(
+            'use_manipulation_skills',
+            default_value='true',
+            description='Launch RL-ready grab_manipulation skill server and Gazebo vacuum bridge.',
+        ),
+        DeclareLaunchArgument(
+            'policy_type',
+            default_value='kinematic_baseline',
+            description='Manipulation policy for mast_rotation_joint & lift_joint: "kinematic_baseline" or "onnx_rl".',
+        ),
+        DeclareLaunchArgument(
+            'policy_path',
+            default_value='',
+            description='Path to Isaac Lab exported .onnx policy when policy_type:=onnx_rl.',
+        ),
+        DeclareLaunchArgument(
+            'rear_slab_height_m',
+            default_value='0.3331',
+            description='Robot rear slab surface height in base_footprint (m).',
+        ),
         sim_world,
         playground_world,
         localization_nav,
         slam_nav,
         qr_decoder_node,
+        manipulation_skill_server_node,
+        gazebo_vacuum_bridge_node,
+        dynamic_pose_bridge_node,
         mission_manager_node,
     ])

@@ -32,6 +32,7 @@ from grab_perception.qr_decoder import (
 )
 import numpy as np
 import rclpy
+from geometry_msgs.msg import PoseStamped
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -105,6 +106,9 @@ class QrDecoderNode(Node):
         self.debug_image_topic = str(
             self.declare_parameter('debug_image_topic', '/grab/qr_debug_image').value
         )
+        self.target_pose_topic = str(
+            self.declare_parameter('target_pose_topic', '/grab/qr_target_pose').value
+        )
         self.decode_rate_hz = float(
             self.declare_parameter('decode_rate_hz', 5.0).value
         )
@@ -127,6 +131,8 @@ class QrDecoderNode(Node):
         self._detector = cv2.QRCodeDetector()
         self._fx: float | None = None
         self._cx: float | None = None
+        self._fy: float | None = None
+        self._cy: float | None = None
         self._latest_image: RosImage | None = None
         self._has_new_frame = False
 
@@ -137,6 +143,9 @@ class QrDecoderNode(Node):
         )
 
         self.detection_pub = self.create_publisher(String, self.detection_topic, 10)
+        self.target_pose_pub = self.create_publisher(
+            PoseStamped, self.target_pose_topic, 10
+        )
         self.debug_img_pub = self.create_publisher(RosImage, self.debug_image_topic, 5)
 
         period = 1.0 / max(0.2, self.decode_rate_hz)
@@ -151,6 +160,9 @@ class QrDecoderNode(Node):
         if msg.k[0] > 0.0:
             self._fx = float(msg.k[0])
             self._cx = float(msg.k[2])
+        if msg.k[4] > 0.0:
+            self._fy = float(msg.k[4])
+            self._cy = float(msg.k[5])
 
     def _on_image(self, msg: RosImage) -> None:
         self._latest_image = msg
@@ -172,6 +184,8 @@ class QrDecoderNode(Node):
             qr_size_m=self.qr_size_m,
             fx=self._fx,
             cx=self._cx,
+            fy=self._fy,
+            cy=self._cy,
             detector=self._detector,
             backend=self.qr_backend,
         )
@@ -199,6 +213,22 @@ class QrDecoderNode(Node):
             out_msg = String()
             out_msg.data = json.dumps(payload)
             self.detection_pub.publish(out_msg)
+
+            if (
+                primary.distance_m is not None
+                and primary.lateral_offset_m is not None
+                and primary.vertical_offset_m is not None
+            ):
+                pose_msg = PoseStamped()
+                pose_msg.header.frame_id = (
+                    img_msg.header.frame_id or 'camera_optical_frame'
+                )
+                pose_msg.header.stamp = img_msg.header.stamp
+                pose_msg.pose.position.x = float(primary.lateral_offset_m)
+                pose_msg.pose.position.y = float(primary.vertical_offset_m)
+                pose_msg.pose.position.z = float(primary.distance_m)
+                pose_msg.pose.orientation.w = 1.0
+                self.target_pose_pub.publish(pose_msg)
 
         if self.debug_img_pub.get_subscription_count() > 0:
             vis = draw_qr_overlay(bgr, ordered_detections)

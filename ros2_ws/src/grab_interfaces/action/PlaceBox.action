@@ -1,0 +1,21 @@
+# Retrieve a box from the robot's rear slab, rotate forward, and place at dropoff.
+
+# Goal
+string box_id
+float32 slab_height_m
+float32 dropoff_height_m
+float32 box_height_m
+float32 timeout_sec
+---
+# Result
+bool success
+string active_policy
+string message
+---
+# Feedback
+string phase
+float32 progress
+float32 mast_position_rad
+float32 lift_position_m
+float32 slide_position_m
+bool vacuum_engaged

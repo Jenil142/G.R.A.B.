@@ -66,3 +66,28 @@ string phase
   - Action server: `/grab/align_to_rack` (`grab_interfaces/action/AlignToRack`).
   - Subscribes to `/scan` (`sensor_msgs/msg/LaserScan`).
   - Publishes `geometry_msgs/msg/TwistStamped` on `/cmd_vel` during terminal rack alignment.
+
+## 3. Manipulation & Isaac Lab RL Contracts (`grab_manipulation`)
+
+### 3.1 Manipulation Action Servers
+- `/grab/pick_box` (`grab_interfaces/action/PickBox`):
+  - Approaches perceived 3D box pose (from `/grab/qr_target_pose` or goal), extends `suction_slide_joint`, engages vacuum (`/grab/vacuum/set`), retracts, rotates `mast_rotation_joint` 180°, lowers to the robot's rear slab (`rear_slab_height_m = 0.3331 m`), releases vacuum, and stows.
+- `/grab/place_box` (`grab_interfaces/action/PlaceBox`):
+  - Rotates to the rear slab (`0.3331 m`), picks the stowed box, rotates forward, extends to `dropoff_height_m`, releases vacuum, and stows.
+
+### 3.2 Vacuum & RViz2 Topics
+- `/grab/vacuum/set` (`std_srvs/srv/SetBool`): Engage (`true`) or release (`false`) suction.
+- `/grab/vacuum/state` (`std_msgs/msg/Bool`): Commanded vacuum state.
+- `/grab/vacuum/attached` (`std_msgs/msg/Bool`): Box attachment confirmation (Gazebo bridge).
+- `/grab/qr_target_pose` (`geometry_msgs/msg/PoseStamped`): 3D QR target pose in `camera_optical_frame`.
+- `/grab/manipulation_markers` (`visualization_msgs/msg/MarkerArray`): RViz2 markers for rear slab (`0.3331 m`), TCP vacuum state, and active target box.
+
+### 3.3 Isaac Lab RL Policy Interface (`policy_interface.py`)
+- **RL-Controlled DOFs (`ACT_DIM = 2`, normalized `[-1, 1]`):**
+  1. `mast_rotation_joint` (rad)
+  2. `lift_joint` (m)
+- **Observation Vector (`OBS_DIM = 12`, `float32`):**
+  `[mast_pos_rad, mast_vel_rad_s, lift_pos_m, lift_vel_m_s, slide_pos_m, target_mast_rad, target_lift_m, mast_error_rad, lift_error_m, vacuum_engaged, box_attached, phase_norm]`
+- **Policy Selection (`sim_full_mission.launch.py`):**
+  - Default: `policy_type:=kinematic_baseline` (non-hardcoded proportional kinematic tracker)
+  - Isaac Lab RL: `policy_type:=onnx_rl policy_path:=/path/to/policy.onnx`

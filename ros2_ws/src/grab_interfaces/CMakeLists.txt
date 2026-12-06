@@ -17,6 +17,8 @@ find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "action/AlignToRack.action"
+  "action/PickBox.action"
+  "action/PlaceBox.action"
   DEPENDENCIES
     action_msgs
     builtin_interfaces

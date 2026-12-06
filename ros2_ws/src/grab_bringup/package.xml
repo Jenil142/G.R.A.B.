@@ -13,6 +13,7 @@
   <exec_depend>diff_drive_controller</exec_depend>
   <exec_depend>grab_diagnostics</exec_depend>
   <exec_depend>grab_hardware</exec_depend>
+  <exec_depend>grab_manipulation</exec_depend>
   <exec_depend>grab_mission_manager</exec_depend>
   <exec_depend>grab_navigation</exec_depend>
   <exec_depend>grab_perception</exec_depend>

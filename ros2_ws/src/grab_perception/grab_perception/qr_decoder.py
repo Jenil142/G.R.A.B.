@@ -43,6 +43,7 @@ class QrDetection:
     distance_m: float | None
     lateral_offset_m: float | None
     corners_px: tuple[tuple[float, float], ...]
+    vertical_offset_m: float | None = None
 
     @property
     def center_px(self) -> tuple[float, float] | None:
@@ -64,6 +65,7 @@ class QrDetection:
             'box_number': self.box_number,
             'distance_m': self.distance_m,
             'lateral_offset_m': self.lateral_offset_m,
+            'vertical_offset_m': self.vertical_offset_m,
             'center_px': ([center[0], center[1]] if center is not None else None),
         }
         if stamp_sec is not None:
@@ -81,7 +83,7 @@ def parse_qr_payload(raw_text: str) -> tuple[bool, str | None, int | None]:
     return True, match.group(1), int(match.group(2))
 
 
-def estimate_qr_pose(
+def estimate_qr_pose_3d(
     corners: np.ndarray,
     width: int,
     height: int,
@@ -89,8 +91,10 @@ def estimate_qr_pose(
     qr_size_m: float = 0.06,
     fx: float | None = None,
     cx: float | None = None,
-) -> tuple[float, float]:
-    """Estimate (distance_m, lateral_offset_m) from a 4-corner QR quad."""
+    fy: float | None = None,
+    cy: float | None = None,
+) -> tuple[float, float, float]:
+    """Estimate (distance_m, lateral_offset_m, vertical_offset_m) in camera_optical_frame."""
     if width <= 0 or height <= 0:
         raise ValueError(f'Image dimensions must be positive, got {width}x{height}')
     if not (0.0 < hfov_deg < 180.0):
@@ -103,10 +107,16 @@ def estimate_qr_pose(
         if (fx is not None and fx > 0.0)
         else (float(width) * 0.5) / math.tan(math.radians(float(hfov_deg) * 0.5))
     )
+    fy_val = float(fy) if (fy is not None and fy > 0.0) else fx_val
     cx_val = (
         float(cx)
         if (cx is not None and cx >= 0.0)
         else float(width) * 0.5
+    )
+    cy_val = (
+        float(cy)
+        if (cy is not None and cy >= 0.0)
+        else float(height) * 0.5
     )
 
     pts = np.asarray(corners, dtype=np.float64).reshape(-1, 2)
@@ -119,8 +129,32 @@ def estimate_qr_pose(
         raise ValueError(f'Degenerate QR quad with near-zero pixel width: {pixel_width}')
 
     u_center = float(np.mean(pts[:, 0]))
+    v_center = float(np.mean(pts[:, 1]))
     distance_m = float((fx_val * float(qr_size_m)) / pixel_width)
     lateral_offset_m = float(((u_center - cx_val) * distance_m) / fx_val)
+    vertical_offset_m = float(((v_center - cy_val) * distance_m) / fy_val)
+    return distance_m, lateral_offset_m, vertical_offset_m
+
+
+def estimate_qr_pose(
+    corners: np.ndarray,
+    width: int,
+    height: int,
+    hfov_deg: float = 62.2,
+    qr_size_m: float = 0.06,
+    fx: float | None = None,
+    cx: float | None = None,
+) -> tuple[float, float]:
+    """Estimate (distance_m, lateral_offset_m) from a 4-corner QR quad."""
+    distance_m, lateral_offset_m, _ = estimate_qr_pose_3d(
+        corners,
+        width=width,
+        height=height,
+        hfov_deg=hfov_deg,
+        qr_size_m=qr_size_m,
+        fx=fx,
+        cx=cx,
+    )
     return distance_m, lateral_offset_m
 
 
@@ -178,13 +212,15 @@ def _build_detection(
     qr_size_m: float,
     fx: float | None,
     cx: float | None,
+    fy: float | None = None,
+    cy: float | None = None,
 ) -> QrDetection | None:
     pts = _normalize_quad(quad)
     if pts is None:
         return None
     valid, rack_id, box_number = parse_qr_payload(raw_text)
     try:
-        distance_m, lateral_offset_m = estimate_qr_pose(
+        distance_m, lateral_offset_m, vertical_offset_m = estimate_qr_pose_3d(
             pts,
             width=width,
             height=height,
@@ -192,10 +228,13 @@ def _build_detection(
             qr_size_m=qr_size_m,
             fx=fx,
             cx=cx,
+            fy=fy,
+            cy=cy,
         )
     except ValueError:
         distance_m = None
         lateral_offset_m = None
+        vertical_offset_m = None
 
     corners_tuple = tuple((float(p[0]), float(p[1])) for p in pts)
     return QrDetection(
@@ -206,6 +245,7 @@ def _build_detection(
         distance_m=distance_m,
         lateral_offset_m=lateral_offset_m,
         corners_px=corners_tuple,
+        vertical_offset_m=vertical_offset_m,
     )
 
 
@@ -218,6 +258,8 @@ def _decode_opencv(
     fx: float | None,
     cx: float | None,
     detector: cv2.QRCodeDetector | None,
+    fy: float | None = None,
+    cy: float | None = None,
 ) -> list[QrDetection]:
     qr_det = detector if detector is not None else cv2.QRCodeDetector()
     detections: list[QrDetection] = []
@@ -235,7 +277,7 @@ def _decode_opencv(
             if not isinstance(raw_text, str) or not raw_text:
                 continue
             det = _build_detection(
-                raw_text, quad, width, height, hfov_deg, qr_size_m, fx, cx
+                raw_text, quad, width, height, hfov_deg, qr_size_m, fx, cx, fy, cy
             )
             if det is not None:
                 detections.append(det)
@@ -246,7 +288,7 @@ def _decode_opencv(
     raw_text, pts, _ = qr_det.detectAndDecode(bgr_image)
     if isinstance(raw_text, str) and raw_text and pts is not None:
         det = _build_detection(
-            raw_text, pts, width, height, hfov_deg, qr_size_m, fx, cx
+            raw_text, pts, width, height, hfov_deg, qr_size_m, fx, cx, fy, cy
         )
         if det is not None:
             detections.append(det)
@@ -261,6 +303,8 @@ def _decode_pyzbar(
     qr_size_m: float,
     fx: float | None,
     cx: float | None,
+    fy: float | None = None,
+    cy: float | None = None,
 ) -> list[QrDetection]:
     pyzbar = _load_pyzbar()
     if pyzbar is None:
@@ -314,7 +358,7 @@ def _decode_pyzbar(
             )
 
         det = _build_detection(
-            raw_text, quad, width, height, hfov_deg, qr_size_m, fx, cx
+            raw_text, quad, width, height, hfov_deg, qr_size_m, fx, cx, fy, cy
         )
         if det is not None:
             detections.append(det)
@@ -358,6 +402,8 @@ def decode_qr_frame(
     cx: float | None = None,
     detector: cv2.QRCodeDetector | None = None,
     backend: str = 'auto',
+    fy: float | None = None,
+    cy: float | None = None,
 ) -> list[QrDetection]:
     """Decode QR codes in a BGR image and estimate camera-frame metric pose."""
     backend_norm = backend.strip().lower() if isinstance(backend, str) else ''
@@ -372,18 +418,18 @@ def decode_qr_frame(
     height, width = bgr_image.shape[:2]
     if backend_norm == 'opencv':
         return _decode_opencv(
-            bgr_image, width, height, hfov_deg, qr_size_m, fx, cx, detector
+            bgr_image, width, height, hfov_deg, qr_size_m, fx, cx, detector, fy, cy
         )
     if backend_norm == 'pyzbar':
         return _decode_pyzbar(
-            bgr_image, width, height, hfov_deg, qr_size_m, fx, cx
+            bgr_image, width, height, hfov_deg, qr_size_m, fx, cx, fy, cy
         )
 
     pyzbar_dets = _decode_pyzbar(
-        bgr_image, width, height, hfov_deg, qr_size_m, fx, cx
+        bgr_image, width, height, hfov_deg, qr_size_m, fx, cx, fy, cy
     )
     opencv_dets = _decode_opencv(
-        bgr_image, width, height, hfov_deg, qr_size_m, fx, cx, detector
+        bgr_image, width, height, hfov_deg, qr_size_m, fx, cx, detector, fy, cy
     )
     if not pyzbar_dets:
         return opencv_dets

@@ -32,8 +32,8 @@ from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from geometry_msgs.msg import PoseStamped, TwistStamped
-from grab_interfaces.action import AlignToRack
+from geometry_msgs.msg import Point, PoseStamped, TwistStamped
+from grab_interfaces.action import AlignToRack, PickBox, PlaceBox
 from grab_mission_manager.mission_state_machine import (
     clamp_lateral_offset,
     JointWaypoint,
@@ -133,6 +133,21 @@ class MissionManagerNode(Node):
         self.enforce_diagnostics_in_dry_run = bool(
             self.declare_parameter('enforce_diagnostics_in_dry_run', False).value
         )
+        self.use_manipulation_skills = bool(
+            self.declare_parameter('use_manipulation_skills', True).value
+        )
+        self.rear_slab_height_m = float(
+            self.declare_parameter('rear_slab_height_m', 0.3331).value
+        )
+        self.dropoff_height_m = float(
+            self.declare_parameter('dropoff_height_m', 0.35).value
+        )
+        self.box_height_m = float(
+            self.declare_parameter('box_height_m', 0.12).value
+        )
+        self.skill_timeout_sec = float(
+            self.declare_parameter('skill_timeout_sec', 35.0).value
+        )
 
         config = load_mission_config(self.waypoints_file)
         if max_retries_param >= 0:
@@ -151,6 +166,7 @@ class MissionManagerNode(Node):
         self._timeout_timer = None
         self._active_goal_handles: list = []
         self._latest_qr: tuple[dict, float] | None = None
+        self._verified_qr_cam_xyz: tuple[float, float, float] | None = None
 
         self.mission_state_pub = self.create_publisher(
             String, self.mission_state_topic, 10
@@ -170,6 +186,8 @@ class MissionManagerNode(Node):
 
         self.nav_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.align_client = ActionClient(self, AlignToRack, '/grab/align_to_rack')
+        self.pick_client = ActionClient(self, PickBox, '/grab/pick_box')
+        self.place_client = ActionClient(self, PlaceBox, '/grab/place_box')
         self.manip_client = ActionClient(
             self,
             FollowJointTrajectory,
@@ -318,6 +336,7 @@ class MissionManagerNode(Node):
         self._cancel_timer('_timeout_timer')
         self._cancel_active_goals()
         self._latest_qr = None
+        self._verified_qr_cam_xyz = None
         self._publish_state()
         response.success = True
         response.message = res.message
@@ -337,8 +356,19 @@ class MissionManagerNode(Node):
             self._try_verify_qr(payload)
 
     def _try_verify_qr(self, payload: dict) -> bool:
+        matched = self._sm.select_matching_qr_candidate(payload)
         res = self._sm.on_qr_payload(payload)
         if res.accepted:
+            self._verified_qr_cam_xyz = None
+            if isinstance(matched, dict):
+                dist = matched.get('distance_m')
+                lat = matched.get('lateral_offset_m')
+                vert = matched.get('vertical_offset_m')
+                if dist is not None and lat is not None and vert is not None:
+                    try:
+                        self._verified_qr_cam_xyz = (float(lat), float(vert), float(dist))
+                    except (TypeError, ValueError):
+                        self._verified_qr_cam_xyz = None
             self._cancel_timer('_step_timer')
             self._cancel_timer('_timeout_timer')
             self._apply_transition(res)
@@ -654,7 +684,62 @@ class MissionManagerNode(Node):
             result_ok=lambda res: res.error_code == FollowJointTrajectory.Result.SUCCESSFUL,
         )
 
+    def _build_pick_goal(self) -> PickBox.Goal:
+        goal = PickBox.Goal()
+        goal.box_id = self._sm.verified_qr or ''
+        goal.target_frame = 'camera_optical_frame'
+        if self._verified_qr_cam_xyz is not None:
+            goal.has_target_pose = True
+            goal.target_box_position = Point(
+                x=float(self._verified_qr_cam_xyz[0]),
+                y=float(self._verified_qr_cam_xyz[1]),
+                z=float(self._verified_qr_cam_xyz[2]),
+            )
+        else:
+            goal.has_target_pose = False
+        goal.slab_height_m = float(self.rear_slab_height_m)
+        goal.box_height_m = float(self.box_height_m)
+        goal.timeout_sec = float(self.skill_timeout_sec)
+        return goal
+
+    def _build_place_goal(self) -> PlaceBox.Goal:
+        goal = PlaceBox.Goal()
+        goal.box_id = self._sm.verified_qr or ''
+        goal.slab_height_m = float(self.rear_slab_height_m)
+        goal.dropoff_height_m = float(self.dropoff_height_m)
+        goal.box_height_m = float(self.box_height_m)
+        goal.timeout_sec = float(self.skill_timeout_sec)
+        return goal
+
     def _start_align_and_pick(self, epoch: int) -> None:
+        if self.use_manipulation_skills:
+            def _after_pick(_res) -> None:
+                if epoch == self._mission_epoch:
+                    self._apply_transition(self._sm.on_pick_succeeded())
+
+            def _after_align_skill(_res) -> None:
+                if epoch == self._mission_epoch:
+                    self._send_action_when_ready(
+                        client=self.pick_client,
+                        make_goal=self._build_pick_goal,
+                        label='pick_box',
+                        timeout_sec=self.skill_timeout_sec + 5.0,
+                        on_success=_after_pick,
+                        epoch=epoch,
+                        result_ok=lambda res: bool(res.success),
+                    )
+
+            self._send_action_when_ready(
+                client=self.align_client,
+                make_goal=self._build_align_goal,
+                label='align_to_rack',
+                timeout_sec=self._config.align_timeout_sec + 5.0,
+                on_success=_after_align_skill,
+                epoch=epoch,
+                result_ok=lambda res: bool(res.success),
+            )
+            return
+
         def _after_carry() -> None:
             if epoch == self._mission_epoch:
                 self._apply_transition(self._sm.on_pick_succeeded())
@@ -690,6 +775,22 @@ class MissionManagerNode(Node):
         )
 
     def _start_place_and_verify(self, epoch: int) -> None:
+        if self.use_manipulation_skills:
+            def _after_place(_res) -> None:
+                if epoch == self._mission_epoch:
+                    self._apply_transition(self._sm.on_place_succeeded())
+
+            self._send_action_when_ready(
+                client=self.place_client,
+                make_goal=self._build_place_goal,
+                label='place_box',
+                timeout_sec=self.skill_timeout_sec + 5.0,
+                on_success=_after_place,
+                epoch=epoch,
+                result_ok=lambda res: bool(res.success),
+            )
+            return
+
         def _after_stow() -> None:
             if epoch == self._mission_epoch:
                 self._apply_transition(self._sm.on_place_succeeded())

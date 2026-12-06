@@ -60,8 +60,8 @@ constexpr float DRIVE_PID_KD = 0.02f;
 constexpr uint8_t PIN_MAST_STEP = 25;
 constexpr uint8_t PIN_MAST_DIR = 26;
 constexpr float MAST_STEPS_PER_DEG = 8.8889f;  // 1600 microsteps/rev * 2:1 reduction / 360 deg
-constexpr int16_t MAST_MIN_DEG = -180;
-constexpr int16_t MAST_MAX_DEG = 180;
+constexpr int16_t MAST_MIN_DEG = 0;
+constexpr int16_t MAST_MAX_DEG = 32767;  // Continuous unidirectional 360-deg forward rotation
 constexpr uint32_t MAST_STEP_INTERVAL_US = 1000U;
 
 // ---- Lift Stepper (TB6600) ----

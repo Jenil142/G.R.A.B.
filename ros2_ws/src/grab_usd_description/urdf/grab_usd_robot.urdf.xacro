@@ -345,12 +345,12 @@
     <limit effort="25.0" velocity="10.47197551"/>
     <dynamics damping="0" friction="0"/>
   </joint>
-  <joint name="${prefix}mast_rotation_joint" type="revolute">
+  <joint name="${prefix}mast_rotation_joint" type="continuous">
     <parent link="${prefix}base_link"/>
     <child link="${prefix}mast_rotator_link"/>
     <origin xyz="0.09392237 0 0.1263001" rpy="0 0 0"/>
     <axis xyz="0 0 1"/>
-    <limit lower="-3.14159265" upper="3.14159265" effort="0.412" velocity="1.57079633"/>
+    <limit effort="0.412" velocity="1.57079633"/>
     <dynamics damping="0.1" friction="0.05"/>
   </joint>
   <joint name="${prefix}lift_joint" type="prismatic">
