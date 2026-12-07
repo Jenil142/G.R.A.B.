@@ -212,6 +212,10 @@ class MissionManagerNode(Node):
                 self.target_qr_override = normalize_qr_text(str(param.value))
                 self._sm.set_target_qr_override(self.target_qr_override)
                 self._publish_state()
+            elif param.name == 'dropoff_height_m':
+                self.dropoff_height_m = float(param.value)
+            elif param.name == 'rear_slab_height_m':
+                self.rear_slab_height_m = float(param.value)
         return SetParametersResult(successful=True)
 
     def _publish_state(self) -> None:

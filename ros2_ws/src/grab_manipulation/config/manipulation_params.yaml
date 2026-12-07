@@ -30,6 +30,9 @@ manipulation_skill_server:
     dropoff_slide_m: 0.15
     dropoff_approach_clearance_m: 0.015
     dropoff_release_clearance_m: 0.004
+    align_before_dropoff_push: true
+    dropoff_standoff_m: 0.22
+    dropoff_align_timeout_sec: 15.0
 
     # Joint limits (safety clamp, matching grab_usd_robot.urdf.xacro)
     # mast_rotation_joint uses continuous unidirectional 360-deg forward rotation (no motor reversal)

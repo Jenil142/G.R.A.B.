@@ -28,7 +28,7 @@ from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import PoseStamped, TwistStamped
-from grab_interfaces.action import PickBox, PlaceBox
+from grab_interfaces.action import AlignToRack, PickBox, PlaceBox
 from grab_manipulation.kinematics import (
     MANIPULATOR_JOINTS,
     ManipulatorGeometry,
@@ -106,6 +106,15 @@ class ManipulationSkillServer(Node):
         )
         self.dropoff_release_clearance_m = float(
             self.declare_parameter('dropoff_release_clearance_m', 0.004).value
+        )
+        self.align_before_dropoff_push = bool(
+            self.declare_parameter('align_before_dropoff_push', True).value
+        )
+        self.dropoff_standoff_m = float(
+            self.declare_parameter('dropoff_standoff_m', 0.22).value
+        )
+        self.dropoff_align_timeout_sec = float(
+            self.declare_parameter('dropoff_align_timeout_sec', 15.0).value
         )
         self.shelf_lift_clearance_m = float(
             self.declare_parameter('shelf_lift_clearance_m', 0.025).value
@@ -271,6 +280,12 @@ class ManipulationSkillServer(Node):
             self,
             FollowJointTrajectory,
             '/manipulator_controller/follow_joint_trajectory',
+            callback_group=self._cb_group,
+        )
+        self.align_client = ActionClient(
+            self,
+            AlignToRack,
+            '/grab/align_to_rack',
             callback_group=self._cb_group,
         )
         self.vacuum_client = self.create_client(
@@ -529,6 +544,54 @@ class ManipulationSkillServer(Node):
             f'Policy step timed out reaching mast={clamped_mast:.3f}, lift={clamped_lift:.3f}'
         )
         return False
+
+    def _align_to_destination_rack(
+        self, rack_id: str, goal_handle, deadline_mono: float
+    ) -> bool:
+        """Align robot base to destination rack via /grab/align_to_rack."""
+        if not self.align_client.wait_for_server(timeout_sec=1.5):
+            self.get_logger().warning(
+                '/grab/align_to_rack unavailable during PlaceBox; continuing from current pose'
+            )
+            return True
+
+        align_goal = AlignToRack.Goal()
+        align_goal.rack_id = rack_id or 'dropoff_rack'
+        align_goal.target_standoff_m = float(self.dropoff_standoff_m)
+        align_goal.lateral_offset_m = 0.0
+        align_goal.distance_tolerance_m = 0.02
+        align_goal.yaw_tolerance_rad = 0.03
+        remaining = max(2.0, min(self.dropoff_align_timeout_sec, deadline_mono - time.monotonic()))
+        align_goal.timeout_sec = float(remaining)
+
+        # Temporarily release base brake only while AlignToRack drives the base
+        self._set_base_hold(False)
+        try:
+            send_future = self.align_client.send_goal_async(align_goal)
+            while not send_future.done():
+                if goal_handle.is_cancel_requested or time.monotonic() > deadline_mono:
+                    return False
+                time.sleep(0.02)
+            align_handle = send_future.result()
+            if align_handle is None or not align_handle.accepted:
+                self.get_logger().error('Destination AlignToRack goal rejected')
+                return False
+
+            res_future = align_handle.get_result_async()
+            while not res_future.done():
+                if goal_handle.is_cancel_requested or time.monotonic() > deadline_mono:
+                    align_handle.cancel_goal_async()
+                    return False
+                time.sleep(0.02)
+
+            wrapped = res_future.result()
+            return (
+                wrapped is not None
+                and wrapped.status == GoalStatus.STATUS_SUCCEEDED
+                and bool(wrapped.result.success)
+            )
+        finally:
+            self._set_base_hold(True)
 
     def _set_vacuum(self, enable: bool) -> bool:
         with self._state_lock:
@@ -923,46 +986,62 @@ class ManipulationSkillServer(Node):
         ):
             return _fail('Failed pulling box onto carriage plate from rear slab')
 
-        # 3. Verify base still steady, then rotate forward (+180 deg, no reversal) to dropoff
+        # 3. Verify base still steady, then complete the remaining +180 deg (360 deg total)
+        #    so the suction head faces FRONT before adjusting height to the rack level.
         if not self._wait_for_base_stationary(goal_handle, deadline):
             return _fail('Robot base moved before ROTATE_TO_FRONT')
         if not self._drive_mast_lift_with_policy(
-            front_mast, dropoff_approach_lift, 0.0, 0.60, goal_handle, deadline,
-            lambda: _pub_fb('ROTATE_TO_FRONT', 0.60),
+            front_mast, slab_clear_lift, 0.0, 0.52, goal_handle, deadline,
+            lambda: _pub_fb('ROTATE_TO_FRONT', 0.52),
         ):
             return _fail('Failed during ROTATE_TO_FRONT')
 
-        # 4. Push box out over destination surface at approach height, then lower to release
-        _pub_fb('APPROACH_DROPOFF', 0.74)
+        # 4. Adjust lift height to the required destination rack level (input dropoff_height_m)
+        if not self._drive_mast_lift_with_policy(
+            front_mast, dropoff_approach_lift, 0.0, 0.64, goal_handle, deadline,
+            lambda: _pub_fb('ADJUST_DROPOFF_HEIGHT', 0.64),
+        ):
+            return _fail('Failed during ADJUST_DROPOFF_HEIGHT')
+
+        # 5. Align robot with the destination rack, then re-lock base stationary
+        if self.align_before_dropoff_push:
+            _pub_fb('ALIGN_TO_RACK', 0.72)
+            if not self._align_to_destination_rack(goal.box_id, goal_handle, deadline):
+                return _fail('Failed during ALIGN_TO_RACK at destination')
+            if not self._wait_for_base_stationary(goal_handle, deadline):
+                return _fail('Robot base did not settle after destination ALIGN_TO_RACK')
+
+        # 6. Push box completely into the rack and lower onto the rack shelf
+        _pub_fb('PUSH_TO_RACK', 0.80)
         if not self._send_trajectory_sync(
             front_mast, dropoff_approach_lift, dropoff_slide, self.slide_segment_sec,
             goal_handle, deadline,
         ):
-            return _fail('Failed pushing box out over destination')
+            return _fail('Failed pushing box into destination rack')
         if not self._drive_mast_lift_with_policy(
-            front_mast, dropoff_release_lift, dropoff_slide, 0.82, goal_handle, deadline,
-            lambda: _pub_fb('APPROACH_DROPOFF', 0.82),
+            front_mast, dropoff_release_lift, dropoff_slide, 0.85, goal_handle, deadline,
+            lambda: _pub_fb('PUSH_TO_RACK', 0.85),
         ):
-            return _fail('Failed lowering box onto destination')
+            return _fail('Failed lowering box onto destination rack')
 
-        # 5. Release vacuum & wait for box to settle cleanly on destination surface
-        _pub_fb('RELEASE_AT_DROPOFF', 0.88)
+        # 7. Release vacuum & wait for box to settle completely inside the rack
+        _pub_fb('RELEASE_AT_DROPOFF', 0.90)
         if not self._set_vacuum(False):
             return _fail('Failed during RELEASE_AT_DROPOFF')
         time.sleep(max(0.25, self.slab_settle_sec))
 
-        # 6. Retract slide cleanly away from placed box & stow manipulator
-        _pub_fb('STOW', 0.94)
+        # 8. Once box is completely placed inside the rack, return suction cup to home position
+        _pub_fb('STOW', 0.95)
         if not self._send_trajectory_sync(
             front_mast, dropoff_approach_lift, 0.0, self.slide_segment_sec,
             goal_handle, deadline,
         ):
-            return _fail('Failed retracting after dropoff')
+            return _fail('Failed retracting suction cup after rack placement')
         if not self._drive_mast_lift_with_policy(
             front_mast, self.stow_lift_m, 0.0, 1.0, goal_handle, deadline,
             lambda: _pub_fb('STOW', 0.98),
         ):
-            return _fail('Failed stowing after dropoff')
+            return _fail('Failed stowing manipulator after rack placement')
 
         with self._state_lock:
             self._active_phase = 'IDLE'
