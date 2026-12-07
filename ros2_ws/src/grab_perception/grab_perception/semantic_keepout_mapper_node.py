@@ -28,6 +28,7 @@ import threading
 
 import cv2
 from geometry_msgs.msg import Point
+from grab_perception.rack_export import build_rack_entries, serialize_rack_table
 from grab_perception.semantic_fusion import (
     CameraIntrinsics,
     DetectedRack,
@@ -451,6 +452,7 @@ class SemanticKeepoutMapperNode(Node):
         self.rack_name_registry = RackNameRegistry()
         self.dominant_yaw_rad: float | None = None
         self._last_occ: tuple[np.ndarray, float, float] | None = None
+        self.live_map_resolution: float = 0.05
         self._last_geometry_posts_sig: frozenset[tuple[int, int]] | None = None
         self._pub_lock = threading.Lock()
         self._cached_pc_msg: PointCloud2 = _make_pointcloud2(
@@ -487,6 +489,16 @@ class SemanticKeepoutMapperNode(Node):
         self.debug_img_pub = self.create_publisher(RosImage, '/semantic_mapper/debug_image', 5)
         self.marker_pub = self.create_publisher(MarkerArray, '/semantic_mapper/markers', 5)
         self.racks_pub = self.create_publisher(String, '/semantic_mapper/racks', 5)
+        self.rack_table_pub = self.create_publisher(
+            String,
+            '/grab/rack_table',
+            QoSProfile(
+                depth=1,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+        self.rack_approach_m = float(self.declare_parameter('rack_approach_m', 0.78).value)
         self.create_service(Trigger, '/grab/export_keepout_mask', self._on_export)
 
         if self.use_camera:
@@ -617,6 +629,7 @@ class SemanticKeepoutMapperNode(Node):
             self.map_post_centroids, exclude_circles=dyn_circles
         )
         self._last_occ = (occ, ox, oy)
+        self.live_map_resolution = res
         self.grid.update_rack_geometry(
             self.post_centroids,
             min_hits=self.min_hits,
@@ -850,6 +863,18 @@ class SemanticKeepoutMapperNode(Node):
             )
         )
         self.racks_pub.publish(String(data=_serialize_racks_json(detected_racks)))
+        self._publish_rack_table(detected_racks)
+
+    def _publish_rack_table(self, detected_racks: list[DetectedRack]) -> None:
+        """Publish named racks with map-derived approach poses (runtime export, no YAML)."""
+        if self._last_occ is None or not detected_racks:
+            return
+        occ, ox, oy = self._last_occ
+        entries = build_rack_entries(
+            detected_racks, occ, self.live_map_resolution, ox, oy,
+            approach_m=self.rack_approach_m,
+        )
+        self.rack_table_pub.publish(String(data=serialize_rack_table(entries)))
 
     def _on_export(
         self, _request: Trigger.Request, response: Trigger.Response
