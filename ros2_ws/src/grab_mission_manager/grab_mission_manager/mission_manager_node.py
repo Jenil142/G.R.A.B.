@@ -719,6 +719,9 @@ class MissionManagerNode(Node):
 
             def _after_align_skill(_res) -> None:
                 if epoch == self._mission_epoch:
+                    # Stop the base completely before invoking PickBox; only proceed
+                    # to TRANSPORT once the box is confirmed stowed on the rear slab.
+                    self._publish_zero_cmd_vel()
                     self._send_action_when_ready(
                         client=self.pick_client,
                         make_goal=self._build_pick_goal,
@@ -726,7 +729,7 @@ class MissionManagerNode(Node):
                         timeout_sec=self.skill_timeout_sec + 5.0,
                         on_success=_after_pick,
                         epoch=epoch,
-                        result_ok=lambda res: bool(res.success),
+                        result_ok=lambda res: bool(res.success) and bool(res.stowed_on_slab),
                     )
 
             self._send_action_when_ready(
@@ -780,6 +783,7 @@ class MissionManagerNode(Node):
                 if epoch == self._mission_epoch:
                     self._apply_transition(self._sm.on_place_succeeded())
 
+            self._publish_zero_cmd_vel()
             self._send_action_when_ready(
                 client=self.place_client,
                 make_goal=self._build_place_goal,

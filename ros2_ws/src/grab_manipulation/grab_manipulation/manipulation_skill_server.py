@@ -27,7 +27,7 @@ import time
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from grab_interfaces.action import PickBox, PlaceBox
 from grab_manipulation.kinematics import (
     MANIPULATOR_JOINTS,
@@ -39,6 +39,7 @@ from grab_manipulation.policy_interface import (
     ManipulationObservation,
     ManipulatorPolicy,
 )
+from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -115,12 +116,33 @@ class ManipulationSkillServer(Node):
         self.vacuum_dwell_sec = float(
             self.declare_parameter('vacuum_dwell_sec', 0.45).value
         )
+        self.slab_settle_sec = float(
+            self.declare_parameter('slab_settle_sec', 0.75).value
+        )
         self.slide_segment_sec = float(
             self.declare_parameter('slide_segment_sec', 1.0).value
         )
         self.stow_lift_m = float(self.declare_parameter('stow_lift_m', 0.0).value)
         self.require_vacuum_attachment = bool(
             self.declare_parameter('require_vacuum_attachment', False).value
+        )
+        self.cmd_vel_topic = str(
+            self.declare_parameter('cmd_vel_topic', '/cmd_vel').value
+        )
+        self.odom_topic = str(
+            self.declare_parameter('odom_topic', '/odom').value
+        )
+        self.base_hold_rate_hz = float(
+            self.declare_parameter('base_hold_rate_hz', 10.0).value
+        )
+        self.base_linear_stop_tol_m_s = float(
+            self.declare_parameter('base_linear_stop_tol_m_s', 0.01).value
+        )
+        self.base_angular_stop_tol_rad_s = float(
+            self.declare_parameter('base_angular_stop_tol_rad_s', 0.02).value
+        )
+        self.base_settle_sec = float(
+            self.declare_parameter('base_settle_sec', 0.35).value
         )
 
         self._geom = ManipulatorGeometry(
@@ -186,6 +208,10 @@ class ManipulationSkillServer(Node):
         self._joint_vel: dict[str, float] = {j: 0.0 for j in MANIPULATOR_JOINTS}
         self._vacuum_engaged = False
         self._box_attached = False
+        self._hold_base_stationary = False
+        self._base_lin_vel = 0.0
+        self._base_ang_vel = 0.0
+        self._odom_received = False
         self._latest_qr_pose: tuple[PoseStamped, float] | None = None
         self._active_target_xyz: tuple[float, float, float] | None = None
         self._active_phase = 'IDLE'
@@ -194,6 +220,13 @@ class ManipulationSkillServer(Node):
             JointState,
             '/joint_states',
             self._on_joint_states,
+            10,
+            callback_group=self._cb_group,
+        )
+        self.create_subscription(
+            Odometry,
+            self.odom_topic,
+            self._on_odom,
             10,
             callback_group=self._cb_group,
         )
@@ -212,6 +245,9 @@ class ManipulationSkillServer(Node):
             callback_group=self._cb_group,
         )
 
+        self.cmd_vel_pub = self.create_publisher(
+            TwistStamped, self.cmd_vel_topic, 10
+        )
         self.marker_pub = self.create_publisher(
             MarkerArray, '/grab/manipulation_markers', 10
         )
@@ -245,6 +281,10 @@ class ManipulationSkillServer(Node):
             callback_group=self._cb_group,
         )
 
+        base_hold_period = 1.0 / max(2.0, self.base_hold_rate_hz)
+        self.create_timer(
+            base_hold_period, self._on_base_hold_timer, callback_group=self._cb_group
+        )
         self.create_timer(0.5, self._publish_rviz_markers, callback_group=self._cb_group)
         self.get_logger().info(
             f'manipulation_skill_server ready (policy={self._policy.name}, '
@@ -276,6 +316,67 @@ class ManipulationSkillServer(Node):
     def _on_vacuum_attached(self, msg: Bool) -> None:
         with self._state_lock:
             self._box_attached = bool(msg.data)
+
+    def _on_odom(self, msg: Odometry) -> None:
+        with self._state_lock:
+            self._base_lin_vel = float(msg.twist.twist.linear.x)
+            self._base_ang_vel = float(msg.twist.twist.angular.z)
+            self._odom_received = True
+
+    def _publish_zero_cmd_vel(self) -> None:
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self.base_frame
+        self.cmd_vel_pub.publish(msg)
+
+    def _on_base_hold_timer(self) -> None:
+        with self._state_lock:
+            holding = self._hold_base_stationary
+        if holding:
+            self._publish_zero_cmd_vel()
+
+    def _set_base_hold(self, hold: bool) -> None:
+        with self._state_lock:
+            self._hold_base_stationary = bool(hold)
+        if hold:
+            self._publish_zero_cmd_vel()
+
+    def _wait_for_base_stationary(
+        self, goal_handle, deadline_mono: float
+    ) -> bool:
+        """Hold zero /cmd_vel and wait until the robot base is completely steady."""
+        self._set_base_hold(True)
+        steady_since: float | None = None
+        settle_sec = max(0.05, float(self.base_settle_sec))
+
+        while time.monotonic() < deadline_mono:
+            if goal_handle.is_cancel_requested:
+                return False
+            self._publish_zero_cmd_vel()
+            with self._state_lock:
+                has_odom = self._odom_received
+                lin_v = abs(self._base_lin_vel)
+                ang_v = abs(self._base_ang_vel)
+
+            is_steady = (
+                (not has_odom)
+                or (
+                    lin_v <= self.base_linear_stop_tol_m_s
+                    and ang_v <= self.base_angular_stop_tol_rad_s
+                )
+            )
+            now = time.monotonic()
+            if is_steady:
+                if steady_since is None:
+                    steady_since = now
+                elif (now - steady_since) >= settle_sec:
+                    return True
+            else:
+                steady_since = None
+            time.sleep(0.05)
+
+        self.get_logger().warning('Timed out waiting for robot base to come to a standstill')
+        return False
 
     def _get_joint_snapshot(self) -> tuple[float, float, float, float, float]:
         with self._state_lock:
@@ -469,331 +570,358 @@ class ManipulationSkillServer(Node):
 
     def _execute_pick(self, goal_handle) -> PickBox.Result:
         with self._exec_lock:
-            goal: PickBox.Goal = goal_handle.request
-            result = PickBox.Result()
-            result.active_policy = self._policy.name
+            self._set_base_hold(True)
+            try:
+                return self._execute_pick_locked(goal_handle)
+            finally:
+                self._set_base_hold(False)
+
+    def _execute_pick_locked(self, goal_handle) -> PickBox.Result:
+        goal: PickBox.Goal = goal_handle.request
+        result = PickBox.Result()
+        result.active_policy = self._policy.name
+        result.stowed_on_slab = False
+
+        timeout_sec = float(goal.timeout_sec) if goal.timeout_sec > 1.0 else 30.0
+        deadline = time.monotonic() + timeout_sec
+        slab_h = (
+            float(goal.slab_height_m)
+            if goal.slab_height_m > 0.05
+            else self._geom.rear_slab_height_m
+        )
+        box_h = (
+            float(goal.box_height_m)
+            if goal.box_height_m > 0.02
+            else self.default_box_height_m
+        )
+
+        def _pub_fb(phase: str, progress: float) -> None:
+            with self._state_lock:
+                self._active_phase = phase
+                vac = self._vacuum_engaged
+            mp, _, lp, _, sp = self._get_joint_snapshot()
+            fb = PickBox.Feedback()
+            fb.phase = phase
+            fb.progress = float(progress)
+            fb.mast_position_rad = float(mp)
+            fb.lift_position_m = float(lp)
+            fb.slide_position_m = float(sp)
+            fb.vacuum_engaged = bool(vac)
+            goal_handle.publish_feedback(fb)
+
+        def _fail(msg: str) -> PickBox.Result:
+            self._set_vacuum(False)
+            with self._state_lock:
+                self._active_phase = 'FAILED'
+            result.success = False
             result.stowed_on_slab = False
-
-            timeout_sec = float(goal.timeout_sec) if goal.timeout_sec > 1.0 else 30.0
-            deadline = time.monotonic() + timeout_sec
-            slab_h = (
-                float(goal.slab_height_m)
-                if goal.slab_height_m > 0.05
-                else self._geom.rear_slab_height_m
-            )
-            box_h = (
-                float(goal.box_height_m)
-                if goal.box_height_m > 0.02
-                else self.default_box_height_m
-            )
-
-            self._policy.reset()
-            target_x, target_y, target_z = self._resolve_target_box_base_xyz(goal, box_h)
-            with self._state_lock:
-                self._active_target_xyz = (target_x, target_y, target_z)
-
-            cur_mast, _, _, _, _ = self._get_joint_snapshot()
-            pick_heading = self._geom.mast_angle_for_base_point(target_x, target_y)
-            pick_mast = self._geom.forward_mast_target(
-                cur_mast, pick_heading, self.mast_tolerance_rad
-            )
-            # Align carriage support plate top flush/just below box base so the box slides
-            # cleanly onto the plate instead of catching the plate lip and falling.
-            pick_lift = self._geom.lift_for_box_pick(
-                box_center_z_m=target_z,
-                box_height_m=box_h,
-                plate_clearance_below_base_m=self.plate_pick_clearance_m,
-            )
-            pick_slide = self._geom.slide_for_base_point(
-                target_x, target_y, box_depth_m=self.default_box_depth_m
-            )
-
-            self.get_logger().info(
-                f'PickBox geometry: box_center_z={target_z:.4f} m, '
-                f'box_base_z={target_z - 0.5 * box_h:.4f} m, '
-                f'plate_top_z={self._geom.plate_top_z_from_lift(pick_lift):.4f} m, '
-                f'tcp_z={self._geom.tcp_z_from_lift(pick_lift):.4f} m, '
-                f'pick_lift={pick_lift:.4f} m, pick_slide={pick_slide:.4f} m'
-            )
-
-            slab_heading = self._geom.rear_slab_mast_angle()
-            slab_mast = self._geom.forward_mast_target(
-                pick_mast, slab_heading, self.mast_tolerance_rad
-            )
-            stow_mast = self._geom.forward_mast_target(
-                slab_mast, 0.0, self.mast_tolerance_rad
-            )
-            slab_approach_lift = self._geom.lift_for_slab_drop(
-                slab_height_m=slab_h,
-                clearance_above_slab_m=self.slab_approach_clearance_m,
-            )
-            slab_release_lift = self._geom.lift_for_slab_drop(
-                slab_height_m=slab_h,
-                clearance_above_slab_m=self.slab_release_clearance_m,
-            )
-            slab_slide = self._geom.rear_slab_slide_extension(
-                box_depth_m=self.default_box_depth_m
-            )
-
-            def _pub_fb(phase: str, progress: float) -> None:
-                with self._state_lock:
-                    self._active_phase = phase
-                    vac = self._vacuum_engaged
-                mp, _, lp, _, sp = self._get_joint_snapshot()
-                fb = PickBox.Feedback()
-                fb.phase = phase
-                fb.progress = float(progress)
-                fb.mast_position_rad = float(mp)
-                fb.lift_position_m = float(lp)
-                fb.slide_position_m = float(sp)
-                fb.vacuum_engaged = bool(vac)
-                goal_handle.publish_feedback(fb)
-
-            def _fail(msg: str) -> PickBox.Result:
-                self._set_vacuum(False)
-                with self._state_lock:
-                    self._active_phase = 'FAILED'
-                result.success = False
-                result.message = msg
-                if goal_handle.is_cancel_requested:
-                    goal_handle.canceled()
-                else:
-                    goal_handle.abort()
-                return result
-
-            # 1. Align mast & lift to perceived box 3D target (RL-controlled DOFs)
-            if not self._drive_mast_lift_with_policy(
-                pick_mast, pick_lift, 0.0, 0.125, goal_handle, deadline,
-                lambda: _pub_fb('APPROACH_BOX', 0.125),
-            ):
-                return _fail('Failed during APPROACH_BOX')
-
-            # 2. Extend suction slide to box front face (deterministic plumbing)
-            _pub_fb('EXTEND_SLIDE', 0.25)
-            if not self._send_trajectory_sync(
-                pick_mast, pick_lift, pick_slide, self.slide_segment_sec, goal_handle, deadline
-            ):
-                return _fail('Failed during EXTEND_SLIDE')
-
-            # 3. Engage vacuum & dwell
-            _pub_fb('ENGAGE_VACUUM', 0.375)
-            if not self._set_vacuum(True):
-                return _fail('Failed to engage vacuum')
-            time.sleep(max(0.05, self.vacuum_dwell_sec))
-            with self._state_lock:
-                attached = self._box_attached
-            if self.require_vacuum_attachment and not attached:
-                return _fail('Vacuum engaged but no box attachment confirmed')
-
-            # 4a. Retract suction slide horizontally at pick_lift first so the box slides
-            #     cleanly off the shelf onto the carriage plate without hitting the upper shelf.
-            _pub_fb('RETRACT_FROM_RACK', 0.48)
-            if not self._send_trajectory_sync(
-                pick_mast, pick_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
-            ):
-                return _fail('Failed retracting box onto carriage plate')
-
-            # 4b. Lift slightly clear now that the box is seated on the carriage plate
-            _pub_fb('RETRACT_FROM_RACK', 0.55)
-            clear_lift = self._geom.clamp_lift(pick_lift + self.shelf_lift_clearance_m)
-            if not self._send_trajectory_sync(
-                pick_mast, clear_lift, 0.0, 0.6, goal_handle, deadline
-            ):
-                return _fail('Failed lifting clear after RETRACT_FROM_RACK')
-
-            # 5. Rotate mast 180 deg & move lift to rear slab approach height (RL DOFs)
-            if not self._drive_mast_lift_with_policy(
-                slab_mast, slab_approach_lift, 0.0, 0.65, goal_handle, deadline,
-                lambda: _pub_fb('ROTATE_TO_SLAB', 0.65),
-            ):
-                return _fail('Failed during ROTATE_TO_SLAB')
-
-            # 6. Extend over rear slab and lower to 33.31 cm slab drop height
-            _pub_fb('LOWER_TO_SLAB', 0.78)
-            if not self._send_trajectory_sync(
-                slab_mast, slab_approach_lift, slab_slide, self.slide_segment_sec,
-                goal_handle, deadline,
-            ):
-                return _fail('Failed extending over rear slab')
-            if not self._drive_mast_lift_with_policy(
-                slab_mast, slab_release_lift, slab_slide, 0.82, goal_handle, deadline,
-                lambda: _pub_fb('LOWER_TO_SLAB', 0.82),
-            ):
-                return _fail('Failed lowering onto rear slab')
-
-            # 7. Release vacuum so box rests on robot's rear slab
-            _pub_fb('RELEASE_ON_SLAB', 0.90)
-            if not self._set_vacuum(False):
-                return _fail('Failed releasing vacuum on rear slab')
-            time.sleep(0.25)
-
-            # 8. Retract slide and stow mast forward for safe transport
-            _pub_fb('STOW', 0.95)
-            if not self._send_trajectory_sync(
-                slab_mast, slab_approach_lift, 0.0, self.slide_segment_sec,
-                goal_handle, deadline,
-            ):
-                return _fail('Failed retracting from rear slab')
-            if not self._drive_mast_lift_with_policy(
-                stow_mast, self.stow_lift_m, 0.0, 1.0, goal_handle, deadline,
-                lambda: _pub_fb('STOW', 0.98),
-            ):
-                return _fail('Failed stowing manipulator after rear-slab drop')
-
-            with self._state_lock:
-                self._active_phase = 'IDLE'
-            result.success = True
-            result.stowed_on_slab = True
-            result.message = (
-                f'Picked box {goal.box_id!r} and stowed onto rear slab '
-                f'(height={slab_h:.4f} m, policy={self._policy.name})'
-            )
-            goal_handle.succeed()
+            result.message = msg
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
             return result
+
+        # 0. Ensure robot base is at a complete standstill before any manipulation
+        _pub_fb('WAIT_STEADY_BASE', 0.04)
+        if not self._wait_for_base_stationary(goal_handle, deadline):
+            return _fail('Robot base did not settle to a standstill before pick')
+
+        self._policy.reset()
+        target_x, target_y, target_z = self._resolve_target_box_base_xyz(goal, box_h)
+        with self._state_lock:
+            self._active_target_xyz = (target_x, target_y, target_z)
+
+        cur_mast, _, _, _, _ = self._get_joint_snapshot()
+        pick_heading = self._geom.mast_angle_for_base_point(target_x, target_y)
+        pick_mast = self._geom.forward_mast_target(
+            cur_mast, pick_heading, self.mast_tolerance_rad
+        )
+        # Align carriage support plate top flush/just below box base so the box slides
+        # cleanly onto the plate instead of catching the plate lip and falling.
+        pick_lift = self._geom.lift_for_box_pick(
+            box_center_z_m=target_z,
+            box_height_m=box_h,
+            plate_clearance_below_base_m=self.plate_pick_clearance_m,
+        )
+        pick_slide = self._geom.slide_for_base_point(
+            target_x, target_y, box_depth_m=self.default_box_depth_m
+        )
+
+        self.get_logger().info(
+            f'PickBox geometry (base locked): box_center_z={target_z:.4f} m, '
+            f'box_base_z={target_z - 0.5 * box_h:.4f} m, '
+            f'plate_top_z={self._geom.plate_top_z_from_lift(pick_lift):.4f} m, '
+            f'tcp_z={self._geom.tcp_z_from_lift(pick_lift):.4f} m, '
+            f'pick_lift={pick_lift:.4f} m, pick_slide={pick_slide:.4f} m'
+        )
+
+        slab_heading = self._geom.rear_slab_mast_angle()
+        slab_mast = self._geom.forward_mast_target(
+            pick_mast, slab_heading, self.mast_tolerance_rad
+        )
+        stow_mast = self._geom.forward_mast_target(
+            slab_mast, 0.0, self.mast_tolerance_rad
+        )
+        slab_approach_lift = self._geom.lift_for_slab_drop(
+            slab_height_m=slab_h,
+            clearance_above_slab_m=self.slab_approach_clearance_m,
+        )
+        slab_release_lift = self._geom.lift_for_slab_drop(
+            slab_height_m=slab_h,
+            clearance_above_slab_m=self.slab_release_clearance_m,
+        )
+        slab_slide = self._geom.rear_slab_slide_extension(
+            box_depth_m=self.default_box_depth_m
+        )
+
+        # 1. Align mast & lift to perceived box 3D target (RL-controlled DOFs)
+        if not self._drive_mast_lift_with_policy(
+            pick_mast, pick_lift, 0.0, 0.125, goal_handle, deadline,
+            lambda: _pub_fb('APPROACH_BOX', 0.125),
+        ):
+            return _fail('Failed during APPROACH_BOX')
+
+        # 2. Extend suction slide to box front face (deterministic plumbing)
+        _pub_fb('EXTEND_SLIDE', 0.25)
+        if not self._send_trajectory_sync(
+            pick_mast, pick_lift, pick_slide, self.slide_segment_sec, goal_handle, deadline
+        ):
+            return _fail('Failed during EXTEND_SLIDE')
+
+        # 3. Engage vacuum & dwell
+        _pub_fb('ENGAGE_VACUUM', 0.375)
+        if not self._set_vacuum(True):
+            return _fail('Failed to engage vacuum')
+        time.sleep(max(0.05, self.vacuum_dwell_sec))
+        with self._state_lock:
+            attached = self._box_attached
+        if self.require_vacuum_attachment and not attached:
+            return _fail('Vacuum engaged but no box attachment confirmed')
+
+        # 4a. Retract suction slide horizontally at pick_lift first so the box slides
+        #     cleanly off the shelf onto the carriage plate without hitting the upper shelf.
+        _pub_fb('RETRACT_FROM_RACK', 0.48)
+        if not self._send_trajectory_sync(
+            pick_mast, pick_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
+        ):
+            return _fail('Failed retracting box onto carriage plate')
+
+        # 4b. Lift slightly clear now that the box is seated on the carriage plate
+        _pub_fb('RETRACT_FROM_RACK', 0.55)
+        clear_lift = self._geom.clamp_lift(pick_lift + self.shelf_lift_clearance_m)
+        if not self._send_trajectory_sync(
+            pick_mast, clear_lift, 0.0, 0.6, goal_handle, deadline
+        ):
+            return _fail('Failed lifting clear after RETRACT_FROM_RACK')
+
+        # 5. Verify base is still completely stationary, then rotate 180 deg to rear slab
+        if not self._wait_for_base_stationary(goal_handle, deadline):
+            return _fail('Robot base moved before ROTATE_TO_SLAB')
+        if not self._drive_mast_lift_with_policy(
+            slab_mast, slab_approach_lift, 0.0, 0.65, goal_handle, deadline,
+            lambda: _pub_fb('ROTATE_TO_SLAB', 0.65),
+        ):
+            return _fail('Failed during ROTATE_TO_SLAB')
+
+        # 6. Extend over rear slab and lower to 33.31 cm slab drop height (base stationary)
+        _pub_fb('LOWER_TO_SLAB', 0.78)
+        if not self._send_trajectory_sync(
+            slab_mast, slab_approach_lift, slab_slide, self.slide_segment_sec,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed extending over rear slab')
+        if not self._drive_mast_lift_with_policy(
+            slab_mast, slab_release_lift, slab_slide, 0.82, goal_handle, deadline,
+            lambda: _pub_fb('LOWER_TO_SLAB', 0.82),
+        ):
+            return _fail('Failed lowering onto rear slab')
+
+        # 7. Release vacuum & wait for box to settle completely on the rear slab
+        _pub_fb('RELEASE_ON_SLAB', 0.90)
+        if not self._set_vacuum(False):
+            return _fail('Failed releasing vacuum on rear slab')
+        time.sleep(max(0.25, self.slab_settle_sec))
+
+        # 8. Retract slide and stow mast forward BEFORE releasing base for transport
+        _pub_fb('STOW', 0.95)
+        if not self._send_trajectory_sync(
+            slab_mast, slab_approach_lift, 0.0, self.slide_segment_sec,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed retracting from rear slab')
+        if not self._drive_mast_lift_with_policy(
+            stow_mast, self.stow_lift_m, 0.0, 1.0, goal_handle, deadline,
+            lambda: _pub_fb('STOW', 0.98),
+        ):
+            return _fail('Failed stowing manipulator after rear-slab drop')
+
+        with self._state_lock:
+            self._active_phase = 'IDLE'
+        result.success = True
+        result.stowed_on_slab = True
+        result.message = (
+            f'Picked box {goal.box_id!r} and stowed onto rear slab at steady base '
+            f'(height={slab_h:.4f} m, policy={self._policy.name})'
+        )
+        goal_handle.succeed()
+        return result
 
     def _execute_place(self, goal_handle) -> PlaceBox.Result:
         with self._exec_lock:
-            goal: PlaceBox.Goal = goal_handle.request
-            result = PlaceBox.Result()
-            result.active_policy = self._policy.name
+            self._set_base_hold(True)
+            try:
+                return self._execute_place_locked(goal_handle)
+            finally:
+                self._set_base_hold(False)
 
-            timeout_sec = float(goal.timeout_sec) if goal.timeout_sec > 1.0 else 30.0
-            deadline = time.monotonic() + timeout_sec
-            slab_h = (
-                float(goal.slab_height_m)
-                if goal.slab_height_m > 0.05
-                else self._geom.rear_slab_height_m
-            )
-            dropoff_h = (
-                float(goal.dropoff_height_m)
-                if goal.dropoff_height_m > 0.05
-                else self.default_dropoff_height_m
-            )
-            box_h = (
-                float(goal.box_height_m)
-                if goal.box_height_m > 0.02
-                else self.default_box_height_m
-            )
+    def _execute_place_locked(self, goal_handle) -> PlaceBox.Result:
+        goal: PlaceBox.Goal = goal_handle.request
+        result = PlaceBox.Result()
+        result.active_policy = self._policy.name
 
-            self._policy.reset()
-            cur_mast, _, _, _, _ = self._get_joint_snapshot()
-            slab_heading = self._geom.rear_slab_mast_angle()
-            slab_mast = self._geom.forward_mast_target(
-                cur_mast, slab_heading, self.mast_tolerance_rad
-            )
-            front_mast = self._geom.forward_mast_target(
-                slab_mast, 0.0, self.mast_tolerance_rad
-            )
-            slab_pick_lift = self._geom.lift_for_slab_pick(slab_height_m=slab_h)
-            slab_clear_lift = self._geom.lift_for_slab_drop(
-                slab_height_m=slab_h,
-                clearance_above_slab_m=self.slab_approach_clearance_m,
-            )
-            slab_slide = self._geom.rear_slab_slide_extension(
-                box_depth_m=self.default_box_depth_m
-            )
-            dropoff_lift = self._geom.lift_for_slab_drop(
-                slab_height_m=dropoff_h,
-                clearance_above_slab_m=self.slab_release_clearance_m,
-            )
-            dropoff_slide = self._geom.clamp_slide(0.11)
+        timeout_sec = float(goal.timeout_sec) if goal.timeout_sec > 1.0 else 30.0
+        deadline = time.monotonic() + timeout_sec
+        slab_h = (
+            float(goal.slab_height_m)
+            if goal.slab_height_m > 0.05
+            else self._geom.rear_slab_height_m
+        )
+        dropoff_h = (
+            float(goal.dropoff_height_m)
+            if goal.dropoff_height_m > 0.05
+            else self.default_dropoff_height_m
+        )
+        box_h = (
+            float(goal.box_height_m)
+            if goal.box_height_m > 0.02
+            else self.default_box_height_m
+        )
 
-            def _pub_fb(phase: str, progress: float) -> None:
-                with self._state_lock:
-                    self._active_phase = phase
-                    vac = self._vacuum_engaged
-                mp, _, lp, _, sp = self._get_joint_snapshot()
-                fb = PlaceBox.Feedback()
-                fb.phase = phase
-                fb.progress = float(progress)
-                fb.mast_position_rad = float(mp)
-                fb.lift_position_m = float(lp)
-                fb.slide_position_m = float(sp)
-                fb.vacuum_engaged = bool(vac)
-                goal_handle.publish_feedback(fb)
-
-            def _fail(msg: str) -> PlaceBox.Result:
-                self._set_vacuum(False)
-                with self._state_lock:
-                    self._active_phase = 'FAILED'
-                result.success = False
-                result.message = msg
-                if goal_handle.is_cancel_requested:
-                    goal_handle.canceled()
-                else:
-                    goal_handle.abort()
-                return result
-
-            # 1. Rotate to rear slab & align lift
-            if not self._drive_mast_lift_with_policy(
-                slab_mast, slab_pick_lift, 0.0, 0.16, goal_handle, deadline,
-                lambda: _pub_fb('ROTATE_TO_SLAB', 0.16),
-            ):
-                return _fail('Failed during ROTATE_TO_SLAB')
-
-            # 2. Extend to slab box, engage vacuum, retract onto plate, then lift clear
-            _pub_fb('PICK_FROM_SLAB', 0.32)
-            if not self._send_trajectory_sync(
-                slab_mast, slab_pick_lift, slab_slide, self.slide_segment_sec,
-                goal_handle, deadline,
-            ):
-                return _fail('Failed extending to rear slab box')
-            if not self._set_vacuum(True):
-                return _fail('Failed engaging vacuum on rear slab box')
-            time.sleep(max(0.05, self.vacuum_dwell_sec))
-            if not self._send_trajectory_sync(
-                slab_mast, slab_pick_lift, 0.0, self.slide_segment_sec,
-                goal_handle, deadline,
-            ):
-                return _fail('Failed pulling box onto carriage plate from rear slab')
-            if not self._send_trajectory_sync(
-                slab_mast, slab_clear_lift, 0.0, 0.6,
-                goal_handle, deadline,
-            ):
-                return _fail('Failed lifting clear from rear slab')
-
-            # 3. Rotate forward (continuing 360-deg cycle) to dropoff orientation
-            if not self._drive_mast_lift_with_policy(
-                front_mast, dropoff_lift, 0.0, 0.60, goal_handle, deadline,
-                lambda: _pub_fb('ROTATE_TO_FRONT', 0.60),
-            ):
-                return _fail('Failed during ROTATE_TO_FRONT')
-
-            # 4. Extend slide at dropoff height
-            _pub_fb('APPROACH_DROPOFF', 0.78)
-            if not self._send_trajectory_sync(
-                front_mast, dropoff_lift, dropoff_slide, self.slide_segment_sec,
-                goal_handle, deadline,
-            ):
-                return _fail('Failed during APPROACH_DROPOFF')
-
-            # 5. Release vacuum
-            _pub_fb('RELEASE_AT_DROPOFF', 0.88)
-            if not self._set_vacuum(False):
-                return _fail('Failed during RELEASE_AT_DROPOFF')
-            time.sleep(0.25)
-
-            # 6. Retract & stow
-            _pub_fb('STOW', 0.95)
-            if not self._send_trajectory_sync(
-                front_mast, dropoff_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
-            ):
-                return _fail('Failed retracting after dropoff')
-            if not self._drive_mast_lift_with_policy(
-                front_mast, self.stow_lift_m, 0.0, 1.0, goal_handle, deadline,
-                lambda: _pub_fb('STOW', 0.98),
-            ):
-                return _fail('Failed stowing after dropoff')
-
+        def _pub_fb(phase: str, progress: float) -> None:
             with self._state_lock:
-                self._active_phase = 'IDLE'
-            result.success = True
-            result.message = (
-                f'Placed box {goal.box_id!r} from rear slab at dropoff '
-                f'(height={dropoff_h:.3f} m, policy={self._policy.name})'
-            )
-            goal_handle.succeed()
+                self._active_phase = phase
+                vac = self._vacuum_engaged
+            mp, _, lp, _, sp = self._get_joint_snapshot()
+            fb = PlaceBox.Feedback()
+            fb.phase = phase
+            fb.progress = float(progress)
+            fb.mast_position_rad = float(mp)
+            fb.lift_position_m = float(lp)
+            fb.slide_position_m = float(sp)
+            fb.vacuum_engaged = bool(vac)
+            goal_handle.publish_feedback(fb)
+
+        def _fail(msg: str) -> PlaceBox.Result:
+            self._set_vacuum(False)
+            with self._state_lock:
+                self._active_phase = 'FAILED'
+            result.success = False
+            result.message = msg
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
             return result
+
+        # 0. Hold robot base steady before retrieving from rear slab
+        _pub_fb('WAIT_STEADY_BASE', 0.05)
+        if not self._wait_for_base_stationary(goal_handle, deadline):
+            return _fail('Robot base did not settle to a standstill before place')
+
+        self._policy.reset()
+        cur_mast, _, _, _, _ = self._get_joint_snapshot()
+        slab_heading = self._geom.rear_slab_mast_angle()
+        slab_mast = self._geom.forward_mast_target(
+            cur_mast, slab_heading, self.mast_tolerance_rad
+        )
+        front_mast = self._geom.forward_mast_target(
+            slab_mast, 0.0, self.mast_tolerance_rad
+        )
+        slab_pick_lift = self._geom.lift_for_slab_pick(slab_height_m=slab_h)
+        slab_clear_lift = self._geom.lift_for_slab_drop(
+            slab_height_m=slab_h,
+            clearance_above_slab_m=self.slab_approach_clearance_m,
+        )
+        slab_slide = self._geom.rear_slab_slide_extension(
+            box_depth_m=self.default_box_depth_m
+        )
+        dropoff_lift = self._geom.lift_for_slab_drop(
+            slab_height_m=dropoff_h,
+            clearance_above_slab_m=self.slab_release_clearance_m,
+        )
+        dropoff_slide = self._geom.clamp_slide(0.11)
+
+        # 1. Rotate to rear slab & align lift
+        if not self._drive_mast_lift_with_policy(
+            slab_mast, slab_pick_lift, 0.0, 0.16, goal_handle, deadline,
+            lambda: _pub_fb('ROTATE_TO_SLAB', 0.16),
+        ):
+            return _fail('Failed during ROTATE_TO_SLAB')
+
+        # 2. Extend to slab box, engage vacuum, retract onto plate, then lift clear
+        _pub_fb('PICK_FROM_SLAB', 0.32)
+        if not self._send_trajectory_sync(
+            slab_mast, slab_pick_lift, slab_slide, self.slide_segment_sec,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed extending to rear slab box')
+        if not self._set_vacuum(True):
+            return _fail('Failed engaging vacuum on rear slab box')
+        time.sleep(max(0.05, self.vacuum_dwell_sec))
+        if not self._send_trajectory_sync(
+            slab_mast, slab_pick_lift, 0.0, self.slide_segment_sec,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed pulling box onto carriage plate from rear slab')
+        if not self._send_trajectory_sync(
+            slab_mast, slab_clear_lift, 0.0, 0.6,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed lifting clear from rear slab')
+
+        # 3. Rotate forward (continuing 360-deg cycle) to dropoff orientation
+        if not self._drive_mast_lift_with_policy(
+            front_mast, dropoff_lift, 0.0, 0.60, goal_handle, deadline,
+            lambda: _pub_fb('ROTATE_TO_FRONT', 0.60),
+        ):
+            return _fail('Failed during ROTATE_TO_FRONT')
+
+        # 4. Extend slide at dropoff height
+        _pub_fb('APPROACH_DROPOFF', 0.78)
+        if not self._send_trajectory_sync(
+            front_mast, dropoff_lift, dropoff_slide, self.slide_segment_sec,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed during APPROACH_DROPOFF')
+
+        # 5. Release vacuum & settle
+        _pub_fb('RELEASE_AT_DROPOFF', 0.88)
+        if not self._set_vacuum(False):
+            return _fail('Failed during RELEASE_AT_DROPOFF')
+        time.sleep(max(0.25, self.slab_settle_sec))
+
+        # 6. Retract & stow
+        _pub_fb('STOW', 0.95)
+        if not self._send_trajectory_sync(
+            front_mast, dropoff_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
+        ):
+            return _fail('Failed retracting after dropoff')
+        if not self._drive_mast_lift_with_policy(
+            front_mast, self.stow_lift_m, 0.0, 1.0, goal_handle, deadline,
+            lambda: _pub_fb('STOW', 0.98),
+        ):
+            return _fail('Failed stowing after dropoff')
+
+        with self._state_lock:
+            self._active_phase = 'IDLE'
+        result.success = True
+        result.message = (
+            f'Placed box {goal.box_id!r} from rear slab at dropoff '
+            f'(height={dropoff_h:.3f} m, policy={self._policy.name})'
+        )
+        goal_handle.succeed()
+        return result
 
     def _publish_rviz_markers(self) -> None:
         now = self.get_clock().now().to_msg()
@@ -802,6 +930,7 @@ class ManipulationSkillServer(Node):
         with self._state_lock:
             vac = self._vacuum_engaged
             attached = self._box_attached
+            base_locked = self._hold_base_stationary
             target_xyz = self._active_target_xyz
             phase = self._active_phase
 
@@ -886,7 +1015,11 @@ class ManipulationSkillServer(Node):
         txt_m.color.g = 1.0
         txt_m.color.b = 1.0
         txt_m.color.a = 0.95
-        txt_m.text = f'{self._policy.name} | {phase} | VAC={"ON" if vac else "OFF"}'
+        txt_m.text = (
+            f'{self._policy.name} | {phase} | '
+            f'VAC={"ON" if vac else "OFF"} | '
+            f'BASE={"LOCKED" if base_locked else "FREE"}'
+        )
         markers.markers.append(txt_m)
 
         # Marker 4: Carriage support plate reference (verify flush with box base in RViz2)

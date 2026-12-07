@@ -218,3 +218,6 @@ def test_create_policy_factory_and_params_yaml() -> None:
     srv = data['manipulation_skill_server']['ros__parameters']
     assert srv['policy_type'] == 'kinematic_baseline'
     assert srv['rear_slab_height_m'] == pytest.approx(0.3331, abs=1e-6)
+    assert srv['base_hold_rate_hz'] >= 5.0
+    assert srv['base_settle_sec'] >= 0.2
+    assert srv['slab_settle_sec'] >= 0.5
