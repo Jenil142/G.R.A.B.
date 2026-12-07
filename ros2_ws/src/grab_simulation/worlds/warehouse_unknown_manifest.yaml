@@ -1,0 +1,135 @@
+arena:
+  x_min: -5.5
+  x_max: 5.5
+  y_min: -4.0
+  y_max: 4.0
+spawn_pose:
+- -4.2
+- -2.4
+- 0.0
+registry_order_note: letters assume ascending (round(y,1), round(x,1)) naming
+racks:
+- letter: A
+  center:
+  - 0.5
+  - -3.1
+  yaw: 0.0
+  front_local_sign: 1.0
+- letter: B
+  center:
+  - 4.6
+  - 0.3
+  yaw: 1.5708
+  front_local_sign: -1.0
+- letter: C
+  center:
+  - -2.2
+  - 3.1
+  yaw: 0.0
+  front_local_sign: -1.0
+- letter: D
+  center:
+  - 1.9
+  - 3.1
+  yaw: 0.0
+  front_local_sign: -1.0
+boxes:
+- box_id: qr_box_A_001
+  qr_payload: BOX-A-001
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_A_001.png
+  rack_letter: A
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 0.29
+  - -2.97
+  - 0.41
+  - 1.5708
+- box_id: qr_box_A_002
+  qr_payload: BOX-A-002
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_A_002.png
+  rack_letter: A
+  shelf_level: L2
+  slot_index: 3
+  world_pose:
+  - 0.71
+  - -2.97
+  - 0.56
+  - 1.5708
+- box_id: qr_box_B_003
+  qr_payload: BOX-B-003
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_B_003.png
+  rack_letter: B
+  shelf_level: L1
+  slot_index: 3
+  world_pose:
+  - 4.73
+  - 0.51
+  - 0.41
+  - 0.0
+- box_id: qr_box_B_004
+  qr_payload: BOX-B-004
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_B_004.png
+  rack_letter: B
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - 4.73
+  - 0.09
+  - 0.56
+  - 0.0
+- box_id: qr_box_C_006
+  qr_payload: BOX-C-006
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_C_006.png
+  rack_letter: C
+  shelf_level: L1
+  slot_index: 1
+  world_pose:
+  - -2.83
+  - 2.97
+  - 0.41
+  - -1.5708
+- box_id: qr_box_C_005
+  qr_payload: BOX-C-005
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_C_005.png
+  rack_letter: C
+  shelf_level: L2
+  slot_index: 2
+  world_pose:
+  - -2.41
+  - 2.97
+  - 0.56
+  - -1.5708
+- box_id: qr_box_C_007
+  qr_payload: BOX-C-007
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_C_007.png
+  rack_letter: C
+  shelf_level: L1
+  slot_index: 4
+  world_pose:
+  - -1.57
+  - 2.97
+  - 0.41
+  - -1.5708
+- box_id: qr_box_D_008
+  qr_payload: BOX-D-008
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_D_008.png
+  rack_letter: D
+  shelf_level: L1
+  slot_index: 2
+  world_pose:
+  - 1.69
+  - 2.97
+  - 0.41
+  - -1.5708
+- box_id: qr_box_D_009
+  qr_payload: BOX-D-009
+  texture_relpath: models/qr_unknown_textures/textures/qr_box_D_009.png
+  rack_letter: D
+  shelf_level: L2
+  slot_index: 3
+  world_pose:
+  - 2.11
+  - 2.97
+  - 0.56
+  - -1.5708

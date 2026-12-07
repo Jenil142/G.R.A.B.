@@ -28,7 +28,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-BOX_QR_PATTERN = re.compile(r'^BOX-([A-Z])(\d{3})$')
+BOX_QR_PATTERN = re.compile(r'^BOX-([A-Z])-?(\d{3})$')
 GRAB_BOX_QR_PATTERN = re.compile(r'^GRAB-BOX-(\d+)\|([^|]+)\|L\d+\|S\d+$')
 SUPPORTED_QR_BACKENDS: tuple[str, ...] = ('auto', 'opencv', 'pyzbar')
 
@@ -75,7 +75,7 @@ class QrDetection:
 
 
 def parse_qr_payload(raw_text: str) -> tuple[bool, str | None, int | None]:
-    """Validate warehouse QR payload against BOX-[A-Z][000-999] or GRAB-BOX-<N>|<rack>|L<n>|S<n>."""
+    """Validate warehouse QR payload against BOX-[A-Z][000-999], BOX-[A-Z]-[000-999], or GRAB-BOX-<N>|<rack>|L<n>|S<n>."""
     if not isinstance(raw_text, str):
         return False, None, None
     match = BOX_QR_PATTERN.match(raw_text)

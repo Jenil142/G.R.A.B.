@@ -286,3 +286,45 @@ def test_dynamic_amr_obstacle_sdf_and_patrol_logic() -> None:
     ctx_on.launch_configurations['dynamic_obstacles'] = 'true'
     actions = smod._launch_dynamic_obstacles(ctx_on, models_dir)
     assert len(actions) == 4
+
+
+def test_warehouse_unknown_world_valid_and_distinct() -> None:
+    """Validate warehouse_unknown.sdf, its QR boxes, and that it differs from the playground."""
+    pkg_share = get_package_share_directory('grab_simulation')
+    models_dir = os.path.join(pkg_share, 'models')
+    sdf_file = os.path.join(pkg_share, 'worlds', 'warehouse_unknown.sdf')
+    manifest_path = os.path.join(pkg_share, 'worlds', 'warehouse_unknown_manifest.yaml')
+    assert os.path.isfile(sdf_file), f'Missing unknown world: {sdf_file}'
+
+    env = os.environ.copy()
+    for var in ('SDF_PATH', 'GZ_SIM_RESOURCE_PATH'):
+        existing = env.get(var, '')
+        env[var] = f'{models_dir}:{existing}' if existing else models_dir
+    res = subprocess.run(
+        ['gz', 'sdf', '-k', sdf_file], env=env, capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, f'gz sdf -k failed:\n{res.stdout}\n{res.stderr}'
+
+    with open(manifest_path, 'r') as f:
+        manifest = yaml.safe_load(f)
+    racks = manifest['racks']
+    boxes = manifest['boxes']
+    assert 3 <= len(racks) <= 5
+
+    payloads = [b['qr_payload'] for b in boxes]
+    assert len(set(payloads)) == len(payloads)
+    assert 'BOX-C-005' in payloads
+    detector = cv2.QRCodeDetector()
+    for box in boxes:
+        assert box['qr_payload'].startswith(f"BOX-{box['rack_letter']}-")
+        img = cv2.imread(os.path.join(pkg_share, box['texture_relpath']))
+        assert img is not None
+        decoded, _, _ = detector.detectAndDecode(img)
+        assert decoded == box['qr_payload']
+
+    with open(os.path.join(pkg_share, 'worlds', 'warehouse_playground_manifest.yaml')) as f:
+        playground = yaml.safe_load(f)
+    unknown_centers = {tuple(r['center']) for r in racks}
+    playground_centers = {tuple(r['center_pose'][:2]) for r in playground['racks']}
+    assert not unknown_centers & playground_centers
+    assert manifest['arena']['x_max'] < playground['arena_size']['x_max']

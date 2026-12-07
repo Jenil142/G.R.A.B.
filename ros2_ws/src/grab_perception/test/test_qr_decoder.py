@@ -83,6 +83,8 @@ def test_parse_qr_payload_valid_and_invalid() -> None:
     assert parse_qr_payload('BOX-A001') == (True, 'A', 1)
     assert parse_qr_payload('BOX-Z999') == (True, 'Z', 999)
     assert parse_qr_payload('BOX-B000') == (True, 'B', 0)
+    assert parse_qr_payload('BOX-C-005') == (True, 'C', 5)
+    assert parse_qr_payload('BOX-C--05') == (False, None, None)
 
     for bad in ('', 'box-a001', 'BOX-A01', 'BOX-A1000', 'BOX-1001', 'BOX-A001 ', 'OTHER'):
         assert parse_qr_payload(bad) == (False, None, None)
