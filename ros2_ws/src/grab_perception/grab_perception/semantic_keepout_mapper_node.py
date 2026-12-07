@@ -450,6 +450,7 @@ class SemanticKeepoutMapperNode(Node):
         self.post_centroids: list[tuple[float, float]] = []
         self.live_posts = LivePostAccumulator(min_hits=self.live_post_min_hits)
         self.rack_name_registry = RackNameRegistry()
+        self._racks_finalized = False
         self.dominant_yaw_rad: float | None = None
         self._last_occ: tuple[np.ndarray, float, float] | None = None
         self.live_map_resolution: float = 0.05
@@ -500,6 +501,12 @@ class SemanticKeepoutMapperNode(Node):
         )
         self.rack_approach_m = float(self.declare_parameter('rack_approach_m', 0.78).value)
         self.create_service(Trigger, '/grab/export_keepout_mask', self._on_export)
+        self.create_service(
+            Trigger,
+            '/grab/finalize_rack_table',
+            self._on_finalize_rack_table,
+            callback_group=self._work_cb_group,
+        )
 
         if self.use_camera:
             self.create_timer(
@@ -625,25 +632,30 @@ class SemanticKeepoutMapperNode(Node):
             exclude_circles=dyn_circles,
             extend_wall_lines=True,
         )
-        self.post_centroids = self.live_posts.merge_with_map_posts(
-            self.map_post_centroids, exclude_circles=dyn_circles
+        self.post_centroids = (
+            list(self.map_post_centroids)
+            if self._racks_finalized
+            else self.live_posts.merge_with_map_posts(
+                self.map_post_centroids, exclude_circles=dyn_circles
+            )
         )
         self._last_occ = (occ, ox, oy)
         self.live_map_resolution = res
-        self.grid.update_rack_geometry(
-            self.post_centroids,
-            min_hits=self.min_hits,
-            require_camera_confirmation=self.require_camera_for_racks,
-            calibration=self.rack_calibration,
-            dominant_yaw_rad=self.dominant_yaw_rad,
-            occ_grid=occ,
-            origin_x=ox,
-            origin_y=oy,
-            exclude_circles=dyn_circles,
-            name_registry=self.rack_name_registry,
-        )
-        self._last_geometry_posts_sig = self._posts_signature(self.post_centroids)
-        self._refresh_publish_snapshot()
+        if not self._racks_finalized:
+            self.grid.update_rack_geometry(
+                self.post_centroids,
+                min_hits=self.min_hits,
+                require_camera_confirmation=self.require_camera_for_racks,
+                calibration=self.rack_calibration,
+                dominant_yaw_rad=self.dominant_yaw_rad,
+                occ_grid=occ,
+                origin_x=ox,
+                origin_y=oy,
+                exclude_circles=dyn_circles,
+                name_registry=self.rack_name_registry,
+            )
+            self._last_geometry_posts_sig = self._posts_signature(self.post_centroids)
+            self._refresh_publish_snapshot()
 
     @staticmethod
     def _posts_signature(
@@ -671,7 +683,7 @@ class SemanticKeepoutMapperNode(Node):
             self._cached_detected_racks = racks
 
     def _live_scan_tick(self) -> None:
-        if self.latest_scan is None:
+        if self._racks_finalized or self.latest_scan is None:
             return
         scan_msg = self.latest_scan
         scan_xy = _scan_to_xy(scan_msg)
@@ -875,6 +887,53 @@ class SemanticKeepoutMapperNode(Node):
             approach_m=self.rack_approach_m,
         )
         self.rack_table_pub.publish(String(data=serialize_rack_table(entries)))
+
+    def _on_finalize_rack_table(
+        self, _request: Trigger.Request, response: Trigger.Response
+    ) -> Trigger.Response:
+        """Recompute rack table cleanly from final /map posts with deterministic A/B/C names."""
+        if self._last_occ is None:
+            response.success = False
+            response.message = 'No /map occupancy grid received yet'
+            return response
+
+        occ, ox, oy = self._last_occ
+        self.dominant_yaw_rad = estimate_dominant_wall_yaw(
+            occ, self.live_map_resolution, max_post_extent_m=0.22
+        )
+        self.map_post_centroids = extract_post_centroids(
+            occ,
+            self.live_map_resolution,
+            ox,
+            oy,
+            max_post_extent_m=0.22,
+            wall_buffer_m=0.30,
+            extend_wall_lines=True,
+        )
+        self.post_centroids = list(self.map_post_centroids)
+        self.rack_name_registry = RackNameRegistry()
+        self.grid.update_rack_geometry(
+            self.post_centroids,
+            min_hits=self.min_hits,
+            require_camera_confirmation=self.require_camera_for_racks,
+            calibration=self.rack_calibration,
+            dominant_yaw_rad=self.dominant_yaw_rad,
+            occ_grid=occ,
+            origin_x=ox,
+            origin_y=oy,
+            name_registry=self.rack_name_registry,
+        )
+        self._racks_finalized = True
+        self._last_geometry_posts_sig = self._posts_signature(self.post_centroids)
+        self._refresh_publish_snapshot()
+        racks = list(self.grid.detected_racks)
+        self.racks_pub.publish(String(data=_serialize_racks_json(racks)))
+        self._publish_rack_table(racks)
+        names = [r.name for r in racks if r.name]
+        response.success = bool(names)
+        response.message = f'finalized {len(names)} racks: {names}'
+        self.get_logger().info(f'Rack table finalized from /map: {names}')
+        return response
 
     def _on_export(
         self, _request: Trigger.Request, response: Trigger.Response

@@ -196,6 +196,9 @@ class UnknownWarehouseCoordinatorNode(Node):
 
         self.create_service(Trigger, '/grab/abort_mission', self._on_abort)
         self.create_service(Trigger, '/grab/reset_mission', self._on_reset)
+        self.finalize_racks_client = self.create_client(
+            Trigger, '/grab/finalize_rack_table'
+        )
 
         self.nav_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.align_client = ActionClient(self, AlignToRack, '/grab/align_to_rack')
@@ -745,6 +748,26 @@ class UnknownWarehouseCoordinatorNode(Node):
                 )
             except Exception as exc:
                 self.get_logger().warning(f'map_saver_cli fallback failed: {exc}')
+
+        if self.finalize_racks_client.wait_for_service(timeout_sec=5.0):
+            fin_ev = threading.Event()
+            fin_holder: dict[str, object] = {}
+            fin_fut = self.finalize_racks_client.call_async(Trigger.Request())
+            fin_fut.add_done_callback(
+                lambda f: (fin_holder.setdefault('fut', f), fin_ev.set())
+            )
+            if fin_ev.wait(timeout=8.0):
+                try:
+                    fin_resp = fin_holder['fut'].result()
+                    self.get_logger().info(
+                        f'/grab/finalize_rack_table -> success={fin_resp.success}, '
+                        f'msg={fin_resp.message}'
+                    )
+                except Exception as exc:
+                    self.get_logger().warning(
+                        f'/grab/finalize_rack_table failed: {exc}'
+                    )
+            time.sleep(0.6)
 
         wait_deadline = time.monotonic() + 8.0
         while not self._sm.rack_table and time.monotonic() < wait_deadline:
