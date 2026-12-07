@@ -9,6 +9,8 @@ manipulation_skill_server:
     policy_mast_scale: 0.25
     policy_lift_scale: 0.03
     control_rate_hz: 10.0
+    max_mast_vel_rad_s: 1.0
+    max_lift_vel_m_s: 0.12
 
     # Robot geometry (defaults match grab_usd_description CAD)
     base_frame: "base_footprint"

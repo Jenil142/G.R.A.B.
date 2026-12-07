@@ -76,6 +76,12 @@ class ManipulationSkillServer(Node):
         self.control_rate_hz = float(
             self.declare_parameter('control_rate_hz', 10.0).value
         )
+        self.max_mast_vel_rad_s = float(
+            self.declare_parameter('max_mast_vel_rad_s', 1.0).value
+        )
+        self.max_lift_vel_m_s = float(
+            self.declare_parameter('max_lift_vel_m_s', 0.12).value
+        )
 
         self.base_frame = str(
             self.declare_parameter('base_frame', 'base_footprint').value
@@ -492,11 +498,18 @@ class ManipulationSkillServer(Node):
                 phase_norm=phase_norm,
             )
             action = self._policy.select_action(obs)
+            mast_dur = abs(action.mast_target_rad - mast_p) / max(
+                0.1, self.max_mast_vel_rad_s
+            )
+            lift_dur = abs(action.lift_target_m - lift_p) / max(
+                0.01, self.max_lift_vel_m_s
+            )
+            seg_dur = max(0.15, step_dt, mast_dur, lift_dur)
             ok = self._send_trajectory_sync(
                 mast_rad=action.mast_target_rad,
                 lift_m=action.lift_target_m,
                 slide_m=clamped_slide,
-                duration_sec=max(0.15, step_dt),
+                duration_sec=seg_dur,
                 goal_handle=goal_handle,
                 deadline_mono=deadline_mono,
             )
