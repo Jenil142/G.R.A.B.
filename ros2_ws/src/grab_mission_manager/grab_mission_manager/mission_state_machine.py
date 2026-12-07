@@ -154,6 +154,17 @@ class RackTarget:
 
 
 @dataclass(frozen=True)
+class DropoffSlot:
+    """Target shelf slot on a different rack for placing a picked box."""
+
+    name: str
+    rack_id: str
+    approach_pose: Pose2D
+    shelf_height_m: float = 0.35
+    target_standoff_m: float = 0.25
+
+
+@dataclass(frozen=True)
 class MissionConfig:
     """Parsed autonomous mission parameters, poses, racks, and joint waypoints."""
 
@@ -171,6 +182,8 @@ class MissionConfig:
     racks: dict[str, RackTarget]
     manipulator_waypoints: dict[str, JointWaypoint]
     target_qr: str = ''
+    search_order: tuple[str, ...] = ()
+    dropoff_slots: tuple[DropoffSlot, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -283,6 +296,51 @@ def parse_mission_config(raw_data: dict[str, Any]) -> MissionConfig:
     if missing_wps:
         raise ValueError(f'Missing required manipulator waypoints: {missing_wps}')
 
+    search_order_raw = cfg.get('search_order', [])
+    if search_order_raw is None:
+        search_order_raw = []
+    if not isinstance(search_order_raw, list):
+        raise ValueError('mission_config.search_order must be a list')
+    search_order: list[str] = []
+    for entry in search_order_raw:
+        rack_key = str(entry)
+        if rack_key not in racks:
+            raise ValueError(
+                f'search_order rack {rack_key!r} is not defined in racks'
+            )
+        search_order.append(rack_key)
+
+    dropoff_slots_raw = cfg.get('dropoff_slots', {})
+    if dropoff_slots_raw is None:
+        dropoff_slots_raw = {}
+    if not isinstance(dropoff_slots_raw, dict):
+        raise ValueError('mission_config.dropoff_slots must be a mapping')
+    dropoff_slots: list[DropoffSlot] = []
+    for slot_name, slot_raw in dropoff_slots_raw.items():
+        if not isinstance(slot_raw, dict):
+            raise ValueError(f'dropoff_slots.{slot_name} must be a mapping')
+        slot_rack_id = str(slot_raw.get('rack_id', '')).strip()
+        if not slot_rack_id:
+            raise ValueError(f'dropoff_slots.{slot_name} missing required key rack_id')
+        dropoff_slots.append(
+            DropoffSlot(
+                name=str(slot_name),
+                rack_id=slot_rack_id,
+                approach_pose=_parse_pose2d(
+                    slot_raw.get('approach_pose'),
+                    f'dropoff_slots.{slot_name}.approach_pose',
+                ),
+                shelf_height_m=_finite_float(
+                    slot_raw.get('shelf_height_m', 0.35),
+                    f'dropoff_slots.{slot_name}.shelf_height_m',
+                ),
+                target_standoff_m=_finite_float(
+                    slot_raw.get('target_standoff_m', 0.25),
+                    f'dropoff_slots.{slot_name}.target_standoff_m',
+                ),
+            )
+        )
+
     return MissionConfig(
         frame_id=str(cfg.get('frame_id', 'map')),
         default_rack=default_rack,
@@ -306,6 +364,8 @@ def parse_mission_config(raw_data: dict[str, Any]) -> MissionConfig:
         racks=racks,
         manipulator_waypoints=waypoints,
         target_qr=normalize_qr_text(cfg.get('target_qr', '')),
+        search_order=tuple(search_order),
+        dropoff_slots=tuple(dropoff_slots),
     )
 
 
@@ -338,7 +398,9 @@ class MissionStateMachine:
             self._override_target_qr or normalize_qr_text(config.target_qr)
         )
         self._verified_qr: str | None = None
+        self._verified_rack_id: str | None = None
         self._verified_lateral_offset_m = 0.0
+        self._active_dropoff_slot: DropoffSlot | None = None
         self._retry_count = 0
         self._last_event = 'initialized'
         self._recovery_source_state: MissionState | None = None
@@ -395,6 +457,33 @@ class MissionStateMachine:
         return self._verified_lateral_offset_m
 
     @property
+    def active_dropoff_slot(self) -> DropoffSlot | None:
+        """Return selected DropoffSlot on a different rack from the pick source."""
+        return self._active_dropoff_slot
+
+    def select_dropoff_for_source_rack(
+        self, source_rack_id: str
+    ) -> DropoffSlot | None:
+        """Return the first DropoffSlot whose rack_id differs from source_rack_id."""
+        norm_source = (source_rack_id or '').strip().lower()
+        for slot in self._config.dropoff_slots:
+            if slot.rack_id.strip().lower() != norm_source:
+                return slot
+        return None
+
+    def _next_search_rack(self) -> str | None:
+        """Return next rack name in search_order after _active_rack, if any."""
+        if not self._config.search_order or self._active_rack is None:
+            return None
+        try:
+            idx = self._config.search_order.index(self._active_rack)
+        except ValueError:
+            return None
+        if idx + 1 < len(self._config.search_order):
+            return self._config.search_order[idx + 1]
+        return None
+
+    @property
     def retry_count(self) -> int:
         """Return number of recovery retries attempted in current mission."""
         return self._retry_count
@@ -422,6 +511,11 @@ class MissionStateMachine:
             'target_qr': self._target_qr,
             'verified_qr': self._verified_qr,
             'verified_lateral_offset_m': self._verified_lateral_offset_m,
+            'active_dropoff_slot': (
+                self._active_dropoff_slot.name
+                if self._active_dropoff_slot is not None
+                else None
+            ),
             'retry_count': self._retry_count,
             'last_event': self._last_event,
         }
@@ -476,7 +570,9 @@ class MissionStateMachine:
             or normalize_qr_text(self._config.target_qr)
         )
         self._verified_qr = None
+        self._verified_rack_id = None
         self._verified_lateral_offset_m = 0.0
+        self._active_dropoff_slot = None
         self._retry_count = 0
         self._recovery_source_state = None
         target_desc = (
@@ -522,7 +618,9 @@ class MissionStateMachine:
         if not isinstance(raw_text, str) or not raw_text.strip():
             return False
         if self._target_qr:
-            return normalize_qr_text(raw_text) == self._target_qr
+            norm_full = normalize_qr_text(raw_text)
+            norm_prefix = normalize_qr_text(raw_text.split('|', 1)[0])
+            return norm_full == self._target_qr or norm_prefix == self._target_qr
         if not valid:
             return False
         target = self.active_rack_target
@@ -599,6 +697,23 @@ class MissionStateMachine:
 
         self._verified_qr = qr_text
         self._verified_lateral_offset_m = clamp_lateral_offset(lateral_offset_m)
+        source_rack = (rack_id or '').strip()
+        if not source_rack and '|' in qr_text:
+            parts = qr_text.split('|')
+            if len(parts) >= 2:
+                source_rack = parts[1].strip()
+        if not source_rack and self.active_rack_target is not None:
+            source_rack = (
+                self.active_rack_target.expected_qr_rack_id
+                or self._active_rack
+                or ''
+            )
+        self._verified_rack_id = source_rack or None
+        self._active_dropoff_slot = (
+            self.select_dropoff_for_source_rack(source_rack)
+            if source_rack
+            else None
+        )
         return self._transition(
             MissionState.ALIGN_AND_PICK,
             f'qr_verified:{qr_text}',
@@ -630,6 +745,18 @@ class MissionStateMachine:
                 'unexpected_pick_success',
                 f'Pick success ignored in state {self._state.value}',
             )
+        if self._active_dropoff_slot is None:
+            source_rack = self._verified_rack_id or ''
+            if not source_rack and self.active_rack_target is not None:
+                source_rack = (
+                    self.active_rack_target.expected_qr_rack_id
+                    or self._active_rack
+                    or ''
+                )
+            if source_rack:
+                self._active_dropoff_slot = self.select_dropoff_for_source_rack(
+                    source_rack
+                )
         return self._transition(
             MissionState.TRANSPORT,
             'pick_complete',
@@ -650,7 +777,7 @@ class MissionStateMachine:
         )
 
     def on_step_failed(self, reason: str = 'step_failed') -> TransitionResult:
-        """Transition active mission step into RECOVERY (or SAFE_STOP if already recovering)."""
+        """Advance search or enter RECOVERY on step failure (SAFE_STOP if recovering)."""
         if self._state in (
             MissionState.IDLE,
             MissionState.COMPLETED,
@@ -660,6 +787,21 @@ class MissionStateMachine:
                 'failure_ignored',
                 f'Step failure ignored in terminal/idle state {self._state.value}',
             )
+        if (
+            self._state == MissionState.DETECT_AND_VERIFY
+            and reason == 'qr_verification_timeout'
+            and self._target_qr
+        ):
+            next_rack = self._next_search_rack()
+            if next_rack is not None:
+                prev_rack = self._active_rack
+                self._active_rack = next_rack
+                return self._transition(
+                    MissionState.NAVIGATE_TO_ZONE,
+                    f'search_advance:{next_rack}',
+                    f'Target QR {self._target_qr!r} not at {prev_rack!r}; '
+                    f'advancing search to {next_rack!r}',
+                )
         if self._state == MissionState.RECOVERY:
             self._recovery_source_state = None
             return self._transition(
@@ -738,7 +880,9 @@ class MissionStateMachine:
             self._override_target_qr or normalize_qr_text(self._config.target_qr)
         )
         self._verified_qr = None
+        self._verified_rack_id = None
         self._verified_lateral_offset_m = 0.0
+        self._active_dropoff_slot = None
         self._retry_count = 0
         self._recovery_source_state = None
         return self._transition(
