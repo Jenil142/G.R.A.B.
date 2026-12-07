@@ -14,7 +14,9 @@ find_package(ament_cmake_python REQUIRED)
 ament_python_install_package(${PROJECT_NAME})
 
 install(
-  PROGRAMS scripts/mission_manager_node
+  PROGRAMS
+    scripts/mission_manager_node
+    scripts/unknown_warehouse_coordinator_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -28,6 +30,9 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_mission_state_machine test/test_mission_state_machine.py)
+  ament_add_pytest_test(test_command_parser test/test_command_parser.py)
+  ament_add_pytest_test(test_rack_qr_sweep test/test_rack_qr_sweep.py)
+  ament_add_pytest_test(test_unknown_mission_sm test/test_unknown_mission_sm.py)
 endif()
 
 ament_package()

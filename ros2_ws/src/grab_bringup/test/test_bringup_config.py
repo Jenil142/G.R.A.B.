@@ -203,6 +203,14 @@ def test_bringup_qr_and_mission_defaults() -> None:
     sim_default = _eval_declared_defaults(sim_mission_launch, {})
     assert sim_default['dynamic_obstacles'] == 'false'
 
+    unknown_launch = os.path.join(pkg_share, 'launch', 'sim_unknown_mission.launch.py')
+    assert os.path.isfile(unknown_launch)
+    unknown_default = _eval_declared_defaults(unknown_launch, {})
+    assert unknown_default['world'] == 'warehouse_unknown.sdf'
+    assert unknown_default['world_name'] == 'warehouse_unknown'
+    assert unknown_default['auto_explore'] == 'true'
+    assert unknown_default['use_manipulation_skills'] == 'true'
+
 
 def test_mission_waypoints_yaml_integration() -> None:
     """Verify grab_mission_manager mission_waypoints.yaml is installed and valid."""
