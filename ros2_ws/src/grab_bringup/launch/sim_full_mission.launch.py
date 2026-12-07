@@ -45,8 +45,11 @@ def generate_launch_description():
     default_keepout = PathJoinSubstitution(
         [nav_share, 'maps', 'slam_generated_map_keepout.yaml']
     )
-    default_waypoints = PathJoinSubstitution(
+    default_sim_waypoints = PathJoinSubstitution(
         [mission_share, 'config', 'mission_waypoints.yaml']
+    )
+    default_playground_waypoints = PathJoinSubstitution(
+        [mission_share, 'config', 'playground_mission_waypoints.yaml']
     )
     default_manip_params = PathJoinSubstitution(
         [manip_share, 'config', 'manipulation_params.yaml']
@@ -70,10 +73,25 @@ def generate_launch_description():
     dry_run_mode = LaunchConfiguration('dry_run_mode')
     require_qr_verification = LaunchConfiguration('require_qr_verification')
     waypoints_file = LaunchConfiguration('waypoints_file')
+    target_qr = LaunchConfiguration('target_qr')
     use_manipulation_skills = LaunchConfiguration('use_manipulation_skills')
     policy_type = LaunchConfiguration('policy_type')
     policy_path = LaunchConfiguration('policy_path')
     rear_slab_height_m = LaunchConfiguration('rear_slab_height_m')
+
+    resolved_waypoints_file = PythonExpression([
+        "'",
+        waypoints_file,
+        "'.strip() if '",
+        waypoints_file,
+        "'.strip() else ('",
+        default_playground_waypoints,
+        "' if '",
+        world_launch,
+        "'.strip().lower() == 'playground' else '",
+        default_sim_waypoints,
+        "')",
+    ])
 
     sim_world = GroupAction(
         scoped=True,
@@ -166,7 +184,8 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
-            'waypoints_file': waypoints_file,
+            'waypoints_file': resolved_waypoints_file,
+            'target_qr': target_qr,
             'dry_run_mode': ParameterValue(dry_run_mode, value_type=bool),
             'require_qr_verification': ParameterValue(
                 require_qr_verification, value_type=bool
@@ -180,7 +199,9 @@ def generate_launch_description():
     )
 
     gz_world_name = PythonExpression([
-        "'warehouse_playground' if '", world_launch, "'.strip().lower() == 'playground' else 'warehouse'"
+        "'warehouse_playground' if '",
+        world_launch,
+        "'.strip().lower() == 'playground' else 'warehouse'",
     ])
 
     manipulation_skill_server_node = Node(
@@ -224,8 +245,8 @@ def generate_launch_description():
                 "'/world/' + ('warehouse_playground' if '",
                 world_launch,
                 "'.strip().lower() == 'playground' else 'warehouse') + "
-                "'/dynamic_pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V'"
-            ])
+                "'/set_pose@ros_gz_interfaces/srv/SetEntityPose'"
+            ]),
         ],
         parameters=[{'use_sim_time': True}],
         output='screen',
@@ -320,8 +341,16 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'waypoints_file',
-            default_value=default_waypoints,
-            description='Path to mission_waypoints.yaml.',
+            default_value='',
+            description=(
+                'Path to mission waypoints YAML (defaults to playground_mission_waypoints.yaml '
+                'for playground world or mission_waypoints.yaml for sim world).'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'target_qr',
+            default_value='',
+            description='Optional target QR box ID override (e.g. GRAB-BOX-028).',
         ),
         DeclareLaunchArgument(
             'use_manipulation_skills',
@@ -331,7 +360,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'policy_type',
             default_value='kinematic_baseline',
-            description='Manipulation policy for mast_rotation_joint & lift_joint: "kinematic_baseline" or "onnx_rl".',
+            description=(
+                'Manipulation policy for mast_rotation_joint & lift_joint: '
+                '"kinematic_baseline" or "onnx_rl".'
+            ),
         ),
         DeclareLaunchArgument(
             'policy_path',
@@ -340,7 +372,7 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             'rear_slab_height_m',
-            default_value='0.3331',
+            default_value='0.335',
             description='Robot rear slab surface height in base_footprint (m).',
         ),
         sim_world,

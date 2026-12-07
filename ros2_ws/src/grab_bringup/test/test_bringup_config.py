@@ -80,8 +80,8 @@ def test_hardware_params_yaml() -> None:
     assert lidar['scan_mode'] == 'Standard'
 
     cam = data['camera']['ros__parameters']
-    assert cam['width'] == 640
-    assert cam['height'] == 480
+    assert cam['width'] == 1280
+    assert cam['height'] == 720
     assert cam['frame_id'] == 'camera_optical_frame'
 
     diag = data['health_monitor']['ros__parameters']

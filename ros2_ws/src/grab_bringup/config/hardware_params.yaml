@@ -10,10 +10,17 @@ rplidar_node:
 
 camera:
   ros__parameters:
-    width: 640
-    height: 480
+    width: 1280
+    height: 720
     frame_id: 'camera_optical_frame'
     format: 'RGB888'
+    FrameDurationLimits: [66666, 100000]
+
+qr_decoder:
+  ros__parameters:
+    use_sim_time: false
+    qr_backend: 'pyzbar'
+    decode_rate_hz: 8.0
 
 health_monitor:
   ros__parameters:

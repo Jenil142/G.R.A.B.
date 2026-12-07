@@ -20,6 +20,8 @@
 
 """Real-robot hardware bringup launch for GRAB-ROBOT."""
 
+import os
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, RegisterEventHandler
 from launch.conditions import IfCondition
@@ -165,12 +167,24 @@ def generate_launch_description():
         condition=IfCondition(use_lidar),
     )
 
+    camera_env = (
+        {
+            'LD_LIBRARY_PATH': (
+                '/usr/local/lib/aarch64-linux-gnu:'
+                + os.environ.get('LD_LIBRARY_PATH', '')
+            ).rstrip(':')
+        }
+        if os.path.isdir('/usr/local/lib/aarch64-linux-gnu')
+        else {}
+    )
+
     camera_node = Node(
         package='camera_ros',
         executable='camera_node',
         name='camera',
         output='screen',
         parameters=[hardware_params_file],
+        additional_env=camera_env,
         remappings=[
             ('~/image_raw', '/camera/image_raw'),
             ('~/camera_info', '/camera/camera_info'),
@@ -183,7 +197,7 @@ def generate_launch_description():
         executable='qr_decoder_node',
         name='qr_decoder',
         output='screen',
-        parameters=[{'use_sim_time': False}],
+        parameters=[hardware_params_file, {'use_sim_time': False}],
         condition=IfCondition(use_qr_decoder),
     )
 
