@@ -69,6 +69,10 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 import rclpy.time
 from sensor_msgs.msg import JointState
+try:
+    from slam_toolbox.srv import Pause as SlamPause
+except ImportError:  # pragma: no cover
+    SlamPause = None
 from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 import tf2_ros
@@ -198,6 +202,11 @@ class UnknownWarehouseCoordinatorNode(Node):
         self.create_service(Trigger, '/grab/reset_mission', self._on_reset)
         self.finalize_racks_client = self.create_client(
             Trigger, '/grab/finalize_rack_table'
+        )
+        self.slam_pause_client = (
+            self.create_client(SlamPause, '/slam_toolbox/pause_new_measurements')
+            if SlamPause is not None
+            else None
         )
 
         self.nav_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
@@ -770,6 +779,28 @@ class UnknownWarehouseCoordinatorNode(Node):
             else:
                 self.get_logger().warning('/grab/finalize_rack_table timed out (30s)')
             time.sleep(0.6)
+
+        # Freeze SLAM pose graph after exploration so close-range rack docking
+        # cannot corrupt map->odom or resize the finalized map.
+        if (
+            self.slam_pause_client is not None
+            and SlamPause is not None
+            and self.slam_pause_client.wait_for_service(timeout_sec=3.0)
+        ):
+            pause_ev = threading.Event()
+            pause_holder: dict[str, object] = {}
+            pause_fut = self.slam_pause_client.call_async(SlamPause.Request())
+            pause_fut.add_done_callback(
+                lambda f: (pause_holder.setdefault('fut', f), pause_ev.set())
+            )
+            if pause_ev.wait(timeout=5.0):
+                try:
+                    p_resp = pause_holder['fut'].result()
+                    self.get_logger().info(
+                        f'/slam_toolbox/pause_new_measurements -> status={p_resp.status}'
+                    )
+                except Exception as exc:
+                    self.get_logger().warning(f'SLAM pause failed: {exc}')
 
         wait_deadline = time.monotonic() + 8.0
         while not self._sm.rack_table and time.monotonic() < wait_deadline:
