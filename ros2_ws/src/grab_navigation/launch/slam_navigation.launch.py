@@ -78,6 +78,7 @@ def generate_launch_description():
     auto_explore = LaunchConfiguration('auto_explore')
     use_dynamic_tracker = LaunchConfiguration('use_dynamic_tracker')
     use_semantic_mapper = LaunchConfiguration('use_semantic_mapper')
+    live_scan_posts = LaunchConfiguration('live_scan_posts')
     use_camera = LaunchConfiguration('use_camera')
     require_camera_for_racks = LaunchConfiguration('require_camera_for_racks')
     rack_width_m = LaunchConfiguration('rack_width_m')
@@ -309,6 +310,7 @@ def generate_launch_description():
                 'use_sim_time': use_sim_time,
                 'slam_map_yaml': [save_map_path, '.yaml'],
                 'keepout_output_prefix': [save_map_path, '_keepout'],
+                'live_scan_posts': ParameterValue(live_scan_posts, value_type=bool),
                 'use_camera': ParameterValue(use_camera, value_type=bool),
                 'require_camera_for_racks': ParameterValue(
                     require_camera_for_racks, value_type=bool
@@ -408,6 +410,11 @@ def generate_launch_description():
             'use_semantic_mapper',
             default_value='true',
             description='Launch camera + LiDAR semantic obstacle and keepout mapper.',
+        ),
+        DeclareLaunchArgument(
+            'live_scan_posts',
+            default_value='true',
+            description='Accumulate moving-scan post centroids in semantic_keepout_mapper.',
         ),
         DeclareLaunchArgument(
             'use_camera',

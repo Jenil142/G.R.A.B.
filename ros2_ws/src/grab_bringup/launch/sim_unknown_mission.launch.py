@@ -84,6 +84,7 @@ def generate_launch_description():
             'auto_explore': auto_explore,
             'use_dynamic_tracker': 'true',
             'use_semantic_mapper': 'true',
+            'live_scan_posts': 'false',
             'use_camera': use_semantic_camera,
             'save_map_path': save_map_path,
             'max_exploration_sec': max_exploration_sec,

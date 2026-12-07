@@ -756,7 +756,7 @@ class UnknownWarehouseCoordinatorNode(Node):
             fin_fut.add_done_callback(
                 lambda f: (fin_holder.setdefault('fut', f), fin_ev.set())
             )
-            if fin_ev.wait(timeout=8.0):
+            if fin_ev.wait(timeout=30.0):
                 try:
                     fin_resp = fin_holder['fut'].result()
                     self.get_logger().info(
@@ -767,6 +767,8 @@ class UnknownWarehouseCoordinatorNode(Node):
                     self.get_logger().warning(
                         f'/grab/finalize_rack_table failed: {exc}'
                     )
+            else:
+                self.get_logger().warning('/grab/finalize_rack_table timed out (30s)')
             time.sleep(0.6)
 
         wait_deadline = time.monotonic() + 8.0

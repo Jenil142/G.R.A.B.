@@ -445,13 +445,18 @@ class UnknownMissionStateMachine:
         self._record_scanned_qrs(scanned_qrs)
         prev_rack = self._active_rack
         self._search_index += 1
-        if self._search_index < len(self._search_queue):
-            self._active_rack = self._search_queue[self._search_index]
-            return self._transition(
-                UnknownMissionState.NAV_TO_RACK,
-                f'rack_fallback:{prev_rack}->{self._active_rack}',
-                f'Target not found on rack {prev_rack}; falling back to rack {self._active_rack}',
-            )
+        while self._search_index < len(self._search_queue):
+            cand = self._search_queue[self._search_index]
+            entry = self._rack_table.get(cand)
+            if entry is not None and entry.primary_approach is not None:
+                self._active_rack = cand
+                return self._transition(
+                    UnknownMissionState.NAV_TO_RACK,
+                    f'rack_fallback:{prev_rack}->{self._active_rack}',
+                    f'Target not found on rack {prev_rack}; '
+                    f'falling back to rack {self._active_rack}',
+                )
+            self._search_index += 1
 
         box_id = self._active_command.box_id if self._active_command else ''
         self._active_rack = None
