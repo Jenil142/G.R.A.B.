@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 BOX_QR_PATTERN = re.compile(r'^BOX-([A-Z])(\d{3})$')
+GRAB_BOX_QR_PATTERN = re.compile(r'^GRAB-BOX-(\d+)\|([^|]+)\|L\d+\|S\d+$')
 SUPPORTED_QR_BACKENDS: tuple[str, ...] = ('auto', 'opencv', 'pyzbar')
 
 
@@ -74,13 +75,16 @@ class QrDetection:
 
 
 def parse_qr_payload(raw_text: str) -> tuple[bool, str | None, int | None]:
-    """Validate warehouse QR payload against BOX-[A-Z][000-999]."""
+    """Validate warehouse QR payload against BOX-[A-Z][000-999] or GRAB-BOX-<N>|<rack>|L<n>|S<n>."""
     if not isinstance(raw_text, str):
         return False, None, None
     match = BOX_QR_PATTERN.match(raw_text)
-    if not match:
-        return False, None, None
-    return True, match.group(1), int(match.group(2))
+    if match:
+        return True, match.group(1), int(match.group(2))
+    grab_match = GRAB_BOX_QR_PATTERN.match(raw_text)
+    if grab_match:
+        return True, grab_match.group(2), int(grab_match.group(1))
+    return False, None, None
 
 
 def estimate_qr_pose_3d(
@@ -264,7 +268,11 @@ def _decode_opencv(
     qr_det = detector if detector is not None else cv2.QRCodeDetector()
     detections: list[QrDetection] = []
 
-    ok, decoded_info, points, _ = qr_det.detectAndDecodeMulti(bgr_image)
+    try:
+        ok, decoded_info, points, _ = qr_det.detectAndDecodeMulti(bgr_image)
+    except cv2.error:
+        ok, decoded_info, points = False, (), None
+
     if ok and points is not None and decoded_info is not None:
         pts_arr = np.asarray(points, dtype=np.float64)
         if pts_arr.ndim == 2 and pts_arr.shape == (4, 2):
@@ -285,7 +293,11 @@ def _decode_opencv(
     if detections:
         return detections
 
-    raw_text, pts, _ = qr_det.detectAndDecode(bgr_image)
+    try:
+        raw_text, pts, _ = qr_det.detectAndDecode(bgr_image)
+    except cv2.error:
+        raw_text, pts = '', None
+
     if isinstance(raw_text, str) and raw_text and pts is not None:
         det = _build_detection(
             raw_text, pts, width, height, hfov_deg, qr_size_m, fx, cx, fy, cy
@@ -325,6 +337,13 @@ def _decode_pyzbar(
         if symbols_arg is not None
         else pyzbar.decode(gray)
     )
+    if not decoded:
+        enhanced = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
+        decoded = (
+            pyzbar.decode(enhanced, symbols=symbols_arg)
+            if symbols_arg is not None
+            else pyzbar.decode(enhanced)
+        )
 
     detections: list[QrDetection] = []
     for sym in decoded:

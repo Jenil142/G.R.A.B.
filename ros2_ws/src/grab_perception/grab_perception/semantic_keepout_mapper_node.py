@@ -20,18 +20,26 @@
 
 """ROS 2 node fusing IMX219 camera + 2D LiDAR into live semantic obstacles and keepout mask."""
 
+import json
 import math
 import os
 import struct
+import threading
 
 import cv2
 from geometry_msgs.msg import Point
 from grab_perception.semantic_fusion import (
     CameraIntrinsics,
+    DetectedRack,
+    estimate_dominant_wall_yaw,
     extract_post_centroids,
+    extract_scan_post_centroids,
+    FusedObstacleObservation,
+    LivePostAccumulator,
     match_rack_detection_to_posts,
     project_ground_bbox_to_map,
     RackCalibration,
+    RackNameRegistry,
     SemanticObstacleGrid,
     WarehouseColorDetector,
 )
@@ -39,9 +47,12 @@ from grab_perception.yolo_detector import YoloOnnxDetector
 from nav_msgs.msg import OccupancyGrid
 import numpy as np
 import rclpy
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CameraInfo, Image as RosImage, LaserScan, PointCloud2, PointField
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
@@ -105,27 +116,204 @@ def _bgr_to_image(bgr: np.ndarray, frame_id: str, stamp) -> RosImage:
     return msg
 
 
+def _filter_dynamic_observation(
+    obs: FusedObstacleObservation | None,
+    exclude_circles: list[tuple[float, float, float]],
+) -> FusedObstacleObservation | None:
+    """Remove any map points falling inside active dynamic obstacle exclusion circles."""
+    if obs is None or not exclude_circles:
+        return obs
+    kept = tuple(
+        (px, py)
+        for px, py in obs.map_points
+        if not any(
+            (px - ex) * (px - ex) + (py - ey) * (py - ey) <= er * er
+            for ex, ey, er in exclude_circles
+        )
+    )
+    if not kept:
+        return None
+    return FusedObstacleObservation(obs.label, kept, obs.source)
+
+
+def _serialize_racks_json(detected_racks: list[DetectedRack]) -> str:
+    """Serialize detected racks into a compact JSON array for /semantic_mapper/racks."""
+    payload = [
+        {
+            'id': rack.rack_id,
+            'name': rack.name,
+            'cx': round(rack.cx, 4),
+            'cy': round(rack.cy, 4),
+            'length_m': round(rack.length_m, 4),
+            'width_m': round(rack.width_m, 4),
+            'yaw_deg': round(math.degrees(rack.yaw_rad), 2),
+            'height_m': round(rack.height_m, 4),
+            'num_posts': rack.num_posts,
+            'source': rack.source,
+        }
+        for rack in detected_racks
+    ]
+    return json.dumps(payload)
+
+
 def _make_keepout_markers(
-    points_xy: list[tuple[float, float]], frame_id: str, stamp
+    points_xy: list[tuple[float, float]],
+    frame_id: str,
+    stamp,
+    rack_rects: list[tuple[tuple[float, float], tuple[float, float], float]] | None = None,
+    detected_racks: list[DetectedRack] | None = None,
 ) -> MarkerArray:
-    """Build a 3D CUBE_LIST MarkerArray of confirmed semantic keepout blocks."""
+    """Build 3D MarkerArray with clean rack cubes/labels/wireframes plus fused keepout cells."""
     arr = MarkerArray()
-    marker = Marker()
-    marker.header.frame_id = frame_id
-    marker.header.stamp = stamp
-    marker.ns = 'semantic_keepout'
-    marker.id = 0
-    marker.type = Marker.CUBE_LIST
-    marker.action = Marker.ADD
-    marker.scale.x = 0.055
-    marker.scale.y = 0.055
-    marker.scale.z = 0.45
-    marker.color.r = 1.0
-    marker.color.g = 0.25
-    marker.color.b = 0.05
-    marker.color.a = 0.75
-    marker.points = [Point(x=float(x), y=float(y), z=0.225) for x, y in points_xy]
-    arr.markers.append(marker)
+    if rack_rects is None and detected_racks is None:
+        marker = Marker()
+        marker.header.frame_id = frame_id
+        marker.header.stamp = stamp
+        marker.ns = 'semantic_keepout'
+        marker.id = 0
+        marker.type = Marker.CUBE_LIST
+        marker.action = Marker.ADD
+        marker.scale.x = 0.055
+        marker.scale.y = 0.055
+        marker.scale.z = 0.45
+        marker.color.r = 1.0
+        marker.color.g = 0.25
+        marker.color.b = 0.05
+        marker.color.a = 0.75
+        marker.points = [Point(x=float(x), y=float(y), z=0.225) for x, y in points_xy]
+        arr.markers.append(marker)
+        return arr
+
+    clear_marker = Marker()
+    clear_marker.header.frame_id = frame_id
+    clear_marker.header.stamp = stamp
+    clear_marker.action = Marker.DELETEALL
+    arr.markers.append(clear_marker)
+
+    if detected_racks is not None:
+        for rack in detected_racks:
+            cube = Marker()
+            cube.header.frame_id = frame_id
+            cube.header.stamp = stamp
+            cube.ns = 'semantic_keepout_racks'
+            cube.id = rack.rack_id
+            cube.type = Marker.CUBE
+            cube.action = Marker.ADD
+            cube.pose.position.x = float(rack.cx)
+            cube.pose.position.y = float(rack.cy)
+            cube.pose.position.z = 0.5 * float(rack.height_m)
+            cube.pose.orientation.z = math.sin(0.5 * rack.yaw_rad)
+            cube.pose.orientation.w = math.cos(0.5 * rack.yaw_rad)
+            cube.scale.x = max(0.05, float(rack.length_m))
+            cube.scale.y = max(0.05, float(rack.width_m))
+            cube.scale.z = max(0.05, float(rack.height_m))
+            cube.color.r = 1.0
+            cube.color.g = 0.45
+            cube.color.b = 0.05
+            cube.color.a = 0.55
+            arr.markers.append(cube)
+
+            label = Marker()
+            label.header.frame_id = frame_id
+            label.header.stamp = stamp
+            label.ns = 'semantic_keepout_labels'
+            label.id = rack.rack_id
+            label.type = Marker.TEXT_VIEW_FACING
+            label.action = Marker.ADD
+            label.pose.position.x = float(rack.cx)
+            label.pose.position.y = float(rack.cy)
+            label.pose.position.z = float(rack.height_m) + 0.20
+            label.pose.orientation.w = 1.0
+            label.scale.z = 0.22
+            label.color.r = 1.0
+            label.color.g = 0.92
+            label.color.b = 0.55
+            label.color.a = 1.0
+            label.text = (
+                f'RACK {rack.name or rack.rack_id} ({rack.length_m:.2f}x{rack.width_m:.2f}m)'
+            )
+            arr.markers.append(label)
+
+            outline = Marker()
+            outline.header.frame_id = frame_id
+            outline.header.stamp = stamp
+            outline.ns = 'semantic_keepout_outlines'
+            outline.id = rack.rack_id
+            outline.type = Marker.LINE_STRIP
+            outline.action = Marker.ADD
+            outline.pose.orientation.w = 1.0
+            outline.scale.x = 0.03
+            outline.color.r = 1.0
+            outline.color.g = 0.85
+            outline.color.b = 0.10
+            outline.color.a = 1.0
+            corners = rack.corners_xy()
+            outline.points = [
+                Point(x=float(corners[i, 0]), y=float(corners[i, 1]), z=0.03)
+                for i in (0, 1, 2, 3, 0)
+            ]
+            arr.markers.append(outline)
+    elif rack_rects is not None:
+        for idx, ((cx, cy), (rw, rh), angle_deg) in enumerate(rack_rects, start=1):
+            yaw = math.radians(float(angle_deg))
+            cube = Marker()
+            cube.header.frame_id = frame_id
+            cube.header.stamp = stamp
+            cube.ns = 'semantic_keepout_racks'
+            cube.id = idx
+            cube.type = Marker.CUBE
+            cube.action = Marker.ADD
+            cube.pose.position.x = float(cx)
+            cube.pose.position.y = float(cy)
+            cube.pose.position.z = 0.425
+            cube.pose.orientation.z = math.sin(0.5 * yaw)
+            cube.pose.orientation.w = math.cos(0.5 * yaw)
+            cube.scale.x = max(0.05, float(rw))
+            cube.scale.y = max(0.05, float(rh))
+            cube.scale.z = 0.85
+            cube.color.r = 1.0
+            cube.color.g = 0.45
+            cube.color.b = 0.05
+            cube.color.a = 0.68
+            arr.markers.append(cube)
+
+            label = Marker()
+            label.header.frame_id = frame_id
+            label.header.stamp = stamp
+            label.ns = 'semantic_keepout_labels'
+            label.id = idx
+            label.type = Marker.TEXT_VIEW_FACING
+            label.action = Marker.ADD
+            label.pose.position.x = float(cx)
+            label.pose.position.y = float(cy)
+            label.pose.position.z = 1.05
+            label.pose.orientation.w = 1.0
+            label.scale.z = 0.22
+            label.color.r = 1.0
+            label.color.g = 0.90
+            label.color.b = 0.55
+            label.color.a = 1.0
+            label.text = f'RACK #{idx}'
+            arr.markers.append(label)
+
+    if points_xy:
+        fused = Marker()
+        fused.header.frame_id = frame_id
+        fused.header.stamp = stamp
+        fused.ns = 'semantic_keepout_fused'
+        fused.id = 0
+        fused.type = Marker.CUBE_LIST
+        fused.action = Marker.ADD
+        fused.scale.x = 0.055
+        fused.scale.y = 0.055
+        fused.scale.z = 0.45
+        fused.color.r = 1.0
+        fused.color.g = 0.30
+        fused.color.b = 0.05
+        fused.color.a = 0.72
+        fused.points = [Point(x=float(x), y=float(y), z=0.225) for x, y in points_xy]
+        arr.markers.append(fused)
+
     return arr
 
 
@@ -224,6 +412,10 @@ class SemanticKeepoutMapperNode(Node):
         self.require_camera_for_racks = bool(
             self.declare_parameter('require_camera_for_racks', False).value
         )
+        self.scan_topic = str(self.declare_parameter('scan_topic', '/scan').value)
+        self.live_scan_posts = bool(self.declare_parameter('live_scan_posts', True).value)
+        self.live_scan_hz = float(self.declare_parameter('live_scan_hz', 2.0).value)
+        self.live_post_min_hits = int(self.declare_parameter('live_post_min_hits', 3).value)
         rack_width_m = float(self.declare_parameter('rack_width_m', 0.0).value)
         rack_length_m = float(self.declare_parameter('rack_length_m', 0.0).value)
         rack_tol_m = float(self.declare_parameter('rack_dim_tolerance_m', 0.22).value)
@@ -253,7 +445,24 @@ class SemanticKeepoutMapperNode(Node):
         self.intrinsics: CameraIntrinsics | None = None
         self.latest_image: RosImage | None = None
         self.latest_scan: LaserScan | None = None
+        self.map_post_centroids: list[tuple[float, float]] = []
         self.post_centroids: list[tuple[float, float]] = []
+        self.live_posts = LivePostAccumulator(min_hits=self.live_post_min_hits)
+        self.rack_name_registry = RackNameRegistry()
+        self.dominant_yaw_rad: float | None = None
+        self._last_occ: tuple[np.ndarray, float, float] | None = None
+        self._last_geometry_posts_sig: frozenset[tuple[int, int]] | None = None
+        self._pub_lock = threading.Lock()
+        self._cached_pc_msg: PointCloud2 = _make_pointcloud2(
+            [], self.map_frame, self.get_clock().now().to_msg()
+        )
+        self._cached_extra_pts: list[tuple[float, float]] = []
+        self._cached_detected_racks: list[DetectedRack] = []
+        self._publish_tick_count: int = 0
+        self._pub_cb_group = MutuallyExclusiveCallbackGroup()
+        self._work_cb_group = MutuallyExclusiveCallbackGroup()
+        self.dynamic_tracks: list[dict] = []
+        self.dynamic_tracks_stamp_sec: float = -1.0
         self.frames_processed = 0
 
         sensor_qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -262,20 +471,37 @@ class SemanticKeepoutMapperNode(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
-        self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
+        self.create_subscription(
+            OccupancyGrid, '/map', self._on_map, map_qos, callback_group=self._work_cb_group
+        )
+        self.create_subscription(
+            String, '/dynamic_obstacles/tracks', self._on_dynamic_tracks, 10
+        )
         if self.use_camera:
             self.create_subscription(CameraInfo, '/camera/camera_info', self._on_info, 10)
             self.create_subscription(RosImage, '/camera/image_raw', self._on_image, sensor_qos)
-            self.create_subscription(LaserScan, '/scan', self._on_scan, sensor_qos)
+        if self.use_camera or self.live_scan_posts:
+            self.create_subscription(LaserScan, self.scan_topic, self._on_scan, sensor_qos)
 
         self.pc_pub = self.create_publisher(PointCloud2, '/semantic_obstacles', 10)
         self.debug_img_pub = self.create_publisher(RosImage, '/semantic_mapper/debug_image', 5)
         self.marker_pub = self.create_publisher(MarkerArray, '/semantic_mapper/markers', 5)
+        self.racks_pub = self.create_publisher(String, '/semantic_mapper/racks', 5)
         self.create_service(Trigger, '/grab/export_keepout_mask', self._on_export)
 
         if self.use_camera:
-            self.create_timer(1.0 / max(0.5, self.process_hz), self._process_tick)
-        self.create_timer(0.5, self._publish_obstacles)
+            self.create_timer(
+                1.0 / max(0.5, self.process_hz),
+                self._process_tick,
+                callback_group=self._work_cb_group,
+            )
+        if self.live_scan_posts:
+            self.create_timer(
+                1.0 / max(0.5, self.live_scan_hz),
+                self._live_scan_tick,
+                callback_group=self._work_cb_group,
+            )
+        self.create_timer(0.2, self._publish_obstacles, callback_group=self._pub_cb_group)
 
         cal_str = (
             f'calibrated {self.rack_calibration.width_m:.2f}m x '
@@ -324,23 +550,157 @@ class SemanticKeepoutMapperNode(Node):
     def _on_scan(self, msg: LaserScan) -> None:
         self.latest_scan = msg
 
+    def _on_dynamic_tracks(self, msg: String) -> None:
+        try:
+            parsed = json.loads(msg.data)
+            if isinstance(parsed, list):
+                self.dynamic_tracks = [item for item in parsed if isinstance(item, dict)]
+                self.dynamic_tracks_stamp_sec = self.get_clock().now().nanoseconds * 1e-9
+        except Exception:
+            pass
+
+    def _active_dynamic_circles_in_map(
+        self, margin_m: float = 0.30, max_age_sec: float = 1.5
+    ) -> list[tuple[float, float, float]]:
+        now_sec = self.get_clock().now().nanoseconds * 1e-9
+        if (
+            not self.dynamic_tracks
+            or self.dynamic_tracks_stamp_sec < 0.0
+            or (now_sec - self.dynamic_tracks_stamp_sec) > max_age_sec
+        ):
+            return []
+
+        tf_cache: dict[str, np.ndarray | None] = {}
+        circles: list[tuple[float, float, float]] = []
+        for tr in self.dynamic_tracks:
+            try:
+                tx = float(tr['x'])
+                ty = float(tr['y'])
+                radius = float(tr.get('radius', 0.18))
+                frame_id = str(tr.get('frame_id', self.map_frame))
+            except (KeyError, TypeError, ValueError):
+                continue
+
+            if frame_id != self.map_frame:
+                if frame_id not in tf_cache:
+                    tf_cache[frame_id] = self._lookup_mat(self.map_frame, frame_id)
+                mat = tf_cache[frame_id]
+                if mat is None:
+                    continue
+                pt_map = mat[:3, :3] @ np.array([tx, ty, 0.0], dtype=np.float64) + mat[:3, 3]
+                tx, ty = float(pt_map[0]), float(pt_map[1])
+
+            circles.append((tx, ty, radius + margin_m))
+        return circles
+
     def _on_map(self, msg: OccupancyGrid) -> None:
         w, h = int(msg.info.width), int(msg.info.height)
         if w <= 0 or h <= 0:
             return
+        res = float(msg.info.resolution)
+        ox = float(msg.info.origin.position.x)
+        oy = float(msg.info.origin.position.y)
         occ = np.asarray(msg.data, dtype=np.int16).reshape((h, w))
-        self.post_centroids = extract_post_centroids(
+        dyn_circles = self._active_dynamic_circles_in_map(margin_m=0.30)
+        self.dominant_yaw_rad = estimate_dominant_wall_yaw(occ, res, max_post_extent_m=0.22)
+        self.map_post_centroids = extract_post_centroids(
             occ,
-            float(msg.info.resolution),
-            float(msg.info.origin.position.x),
-            float(msg.info.origin.position.y),
+            res,
+            ox,
+            oy,
+            max_post_extent_m=0.22,
+            wall_buffer_m=0.30,
+            exclude_circles=dyn_circles,
+            extend_wall_lines=True,
+        )
+        self.post_centroids = self.live_posts.merge_with_map_posts(
+            self.map_post_centroids, exclude_circles=dyn_circles
+        )
+        self._last_occ = (occ, ox, oy)
+        self.grid.update_rack_geometry(
+            self.post_centroids,
+            min_hits=self.min_hits,
+            require_camera_confirmation=self.require_camera_for_racks,
+            calibration=self.rack_calibration,
+            dominant_yaw_rad=self.dominant_yaw_rad,
+            occ_grid=occ,
+            origin_x=ox,
+            origin_y=oy,
+            exclude_circles=dyn_circles,
+            name_registry=self.rack_name_registry,
+        )
+        self._last_geometry_posts_sig = self._posts_signature(self.post_centroids)
+        self._refresh_publish_snapshot()
+
+    @staticmethod
+    def _posts_signature(
+        posts: list[tuple[float, float]],
+        bin_m: float = 0.15,
+    ) -> frozenset[tuple[int, int]]:
+        return frozenset(
+            (int(math.floor(x / bin_m)), int(math.floor(y / bin_m))) for x, y in posts
+        )
+
+    def _refresh_publish_snapshot(self) -> None:
+        stamp = self.get_clock().now().to_msg()
+        pts = self.grid.confirmed_points(min_hits=self.min_hits)
+        pc_msg = _make_pointcloud2(pts, self.map_frame, stamp)
+        res = self.grid.resolution
+        extra_pts = [
+            ((gx + 0.5) * res, (gy + 0.5) * res)
+            for (gx, gy), count in self.grid.hits.items()
+            if count >= self.min_hits and (gx, gy) not in self.grid.reconstructed_rack_cells
+        ]
+        racks = list(self.grid.detected_racks)
+        with self._pub_lock:
+            self._cached_pc_msg = pc_msg
+            self._cached_extra_pts = extra_pts
+            self._cached_detected_racks = racks
+
+    def _live_scan_tick(self) -> None:
+        if self.latest_scan is None:
+            return
+        scan_msg = self.latest_scan
+        scan_xy = _scan_to_xy(scan_msg)
+        post_xy_laser = extract_scan_post_centroids(scan_xy)
+        dyn_circles = self._active_dynamic_circles_in_map(margin_m=0.30)
+        if len(post_xy_laser) > 0:
+            laser_frame = scan_msg.header.frame_id or 'laser_frame'
+            t_map_from_laser = self._lookup_mat(
+                self.map_frame, laser_frame, scan_msg.header.stamp
+            )
+            if t_map_from_laser is None:
+                return
+            pts_3d = np.column_stack(
+                [post_xy_laser, np.zeros(len(post_xy_laser), dtype=np.float64)]
+            )
+            pts_map = ((t_map_from_laser[:3, :3] @ pts_3d.T).T + t_map_from_laser[:3, 3])[:, :2]
+            self.live_posts.add_points(pts_map, exclude_circles=dyn_circles)
+
+        merged_posts = self.live_posts.merge_with_map_posts(
+            self.map_post_centroids, exclude_circles=dyn_circles
+        )
+        sig = self._posts_signature(merged_posts)
+        if sig == self._last_geometry_posts_sig:
+            return
+        self.post_centroids = merged_posts
+        occ_grid, ox, oy = (
+            self._last_occ if self._last_occ is not None else (None, 0.0, 0.0)
         )
         self.grid.update_rack_geometry(
             self.post_centroids,
             min_hits=self.min_hits,
             require_camera_confirmation=self.require_camera_for_racks,
             calibration=self.rack_calibration,
+            dominant_yaw_rad=self.dominant_yaw_rad,
+            occ_grid=occ_grid,
+            origin_x=ox,
+            origin_y=oy,
+            exclude_circles=dyn_circles,
+            name_registry=self.rack_name_registry,
         )
+        self._last_geometry_posts_sig = sig
+        self._refresh_publish_snapshot()
 
     def _lookup_mat(self, target: str, source: str, stamp=None) -> np.ndarray | None:
         query_time = rclpy.time.Time.from_msg(stamp) if stamp is not None else rclpy.time.Time()
@@ -386,7 +746,9 @@ class SemanticKeepoutMapperNode(Node):
 
         scan_xy = _scan_to_xy(scan_msg)
         detections = self.detector.detect(bgr)
+        dyn_circles = self._active_dynamic_circles_in_map(margin_m=0.30)
         rack_updated = False
+        obs_updated = False
         for det in detections:
             if det.label == 'rack':
                 matched = match_rack_detection_to_posts(
@@ -401,35 +763,54 @@ class SemanticKeepoutMapperNode(Node):
                     self.grid.add_rack_post_evidence(matched)
                     rack_updated = True
             elif det.label == 'pallet':
-                obs = project_ground_bbox_to_map(
-                    det,
-                    self.intrinsics,
-                    t_base_from_cam,
-                    t_map_from_base,
-                    depth_m=0.65,
-                    max_range_m=3.6,
+                obs = _filter_dynamic_observation(
+                    project_ground_bbox_to_map(
+                        det,
+                        self.intrinsics,
+                        t_base_from_cam,
+                        t_map_from_base,
+                        depth_m=0.65,
+                        max_range_m=3.6,
+                    ),
+                    dyn_circles,
                 )
                 if obs is not None:
                     self.grid.add_observation(obs)
+                    obs_updated = True
             elif det.label == 'cone':
-                obs = project_ground_bbox_to_map(
-                    det,
-                    self.intrinsics,
-                    t_base_from_cam,
-                    t_map_from_base,
-                    depth_m=0.25,
-                    max_range_m=3.6,
+                obs = _filter_dynamic_observation(
+                    project_ground_bbox_to_map(
+                        det,
+                        self.intrinsics,
+                        t_base_from_cam,
+                        t_map_from_base,
+                        depth_m=0.25,
+                        max_range_m=3.6,
+                    ),
+                    dyn_circles,
                 )
                 if obs is not None:
                     self.grid.add_observation(obs)
+                    obs_updated = True
 
         if rack_updated:
+            occ_grid, ox, oy = (
+                self._last_occ if self._last_occ is not None else (None, 0.0, 0.0)
+            )
             self.grid.update_rack_geometry(
                 self.post_centroids,
                 min_hits=self.min_hits,
                 require_camera_confirmation=self.require_camera_for_racks,
                 calibration=self.rack_calibration,
+                dominant_yaw_rad=self.dominant_yaw_rad,
+                occ_grid=occ_grid,
+                origin_x=ox,
+                origin_y=oy,
+                exclude_circles=dyn_circles,
+                name_registry=self.rack_name_registry,
             )
+        if rack_updated or obs_updated:
+            self._refresh_publish_snapshot()
 
         if self.debug_img_pub.get_subscription_count() > 0:
             vis = _draw_debug_overlay(
@@ -449,10 +830,26 @@ class SemanticKeepoutMapperNode(Node):
 
     def _publish_obstacles(self) -> None:
         stamp = self.get_clock().now().to_msg()
-        pts = self.grid.confirmed_points(min_hits=self.min_hits)
-        msg = _make_pointcloud2(pts, self.map_frame, stamp)
-        self.pc_pub.publish(msg)
-        self.marker_pub.publish(_make_keepout_markers(pts, self.map_frame, stamp))
+        with self._pub_lock:
+            pc_msg = self._cached_pc_msg
+            extra_pts = self._cached_extra_pts
+            detected_racks = self._cached_detected_racks
+        pc_msg.header.stamp = stamp
+        self.pc_pub.publish(pc_msg)
+
+        self._publish_tick_count += 1
+        if self._publish_tick_count % 5 != 1:
+            return
+
+        self.marker_pub.publish(
+            _make_keepout_markers(
+                extra_pts,
+                self.map_frame,
+                stamp,
+                detected_racks=detected_racks,
+            )
+        )
+        self.racks_pub.publish(String(data=_serialize_racks_json(detected_racks)))
 
     def _on_export(
         self, _request: Trigger.Request, response: Trigger.Response
@@ -489,10 +886,13 @@ def main(args=None) -> None:
     """Run SemanticKeepoutMapperNode."""
     rclpy.init(args=args)
     node = SemanticKeepoutMapperNode()
+    executor = MultiThreadedExecutor(num_threads=2)
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        executor.shutdown()
         node.destroy_node()
         rclpy.shutdown()

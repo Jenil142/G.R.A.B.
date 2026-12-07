@@ -348,3 +348,408 @@ def test_scattered_non_rack_clutter_rejected() -> None:
         clutter, resolution=0.05, require_camera_confirmation=False, calibration=cal
     )
     assert cells == set()
+
+
+def test_reconstruct_rack_rects_and_dynamic_post_exclusion() -> None:
+    """Verify reconstruct_rack_rects returns rotated rects and exclude_circles filters movers."""
+    from builtin_interfaces.msg import Time
+    from grab_perception.semantic_fusion import (
+        extract_post_centroids,
+        FusedObstacleObservation,
+        RackCalibration,
+        reconstruct_rack_rects,
+    )
+    from grab_perception.semantic_keepout_mapper_node import (
+        _filter_dynamic_observation,
+        _make_keepout_markers,
+    )
+    from visualization_msgs.msg import Marker
+
+    grid = np.zeros((100, 120), dtype=np.int16)
+    res = 0.05
+    # 4 rack posts around x=[1.0, 1.9], y=[1.0, 1.45].
+    for r in (20, 29):
+        for c in (20, 38):
+            grid[r:r + 2, c:c + 2] = 100
+    # Dynamic obstacle blob at (3.5, 2.5) -> row 50, col 70.
+    grid[50:53, 70:73] = 100
+
+    all_posts = extract_post_centroids(grid, res, 0.0, 0.0)
+    assert len(all_posts) == 5
+
+    filtered_posts = extract_post_centroids(
+        grid, res, 0.0, 0.0, wall_buffer_m=0.14, exclude_circles=[(3.55, 2.55, 0.45)]
+    )
+    assert len(filtered_posts) == 4
+
+    cal = RackCalibration(width_m=0.45, length_m=1.80)
+    posts = _rack_posts(2.0, 2.0, math.radians(25.0))
+    rects = reconstruct_rack_rects(posts, require_camera_confirmation=False, calibration=cal)
+    assert len(rects) == 1
+    (cx, cy), (rw, rh), _ = rects[0]
+    assert abs(cx - 2.0) < 0.05 and abs(cy - 2.0) < 0.05
+    assert abs(min(rw, rh) - 0.45) < 0.05
+    assert abs(max(rw, rh) - 1.80) < 0.05
+
+    obs_grid = SemanticObstacleGrid(resolution=res)
+    obs_grid.update_rack_geometry(posts, require_camera_confirmation=False, calibration=cal)
+    assert len(obs_grid.reconstructed_rack_rects) == 1
+    assert len(obs_grid.reconstructed_rack_cells) > 100
+
+    markers = _make_keepout_markers(
+        [(4.2, 1.0)], 'map', Time(), rack_rects=obs_grid.reconstructed_rack_rects
+    )
+    assert markers.markers[0].action == Marker.DELETEALL
+    cubes = [m for m in markers.markers if m.type == Marker.CUBE]
+    labels = [m for m in markers.markers if m.type == Marker.TEXT_VIEW_FACING]
+    fused = [m for m in markers.markers if m.ns == 'semantic_keepout_fused']
+    assert len(cubes) == 1 and abs(cubes[0].scale.z - 0.85) < 1e-6
+    assert len(labels) == 1 and labels[0].text == 'RACK #1'
+    assert len(fused) == 1 and len(fused[0].points) == 1
+
+    raw_obs = FusedObstacleObservation('rack', ((1.0, 1.0), (3.55, 2.55)), 'camera_lidar')
+    clean_obs = _filter_dynamic_observation(raw_obs, [(3.55, 2.55, 0.45)])
+    assert clean_obs is not None
+    assert clean_obs.map_points == ((1.0, 1.0),)
+
+
+def _stamp_world_box(
+    grid: np.ndarray,
+    res: float,
+    ox: float,
+    oy: float,
+    x_min: float,
+    x_max: float,
+    y_min: float,
+    y_max: float,
+    val: int = 100,
+) -> None:
+    """Fill occupied cells in an occupancy grid for a world-frame rectangle."""
+    h, w = grid.shape
+    c0 = max(0, int(math.floor((x_min - ox) / res)))
+    c1 = min(w, int(math.ceil((x_max - ox) / res)))
+    r0 = max(0, int(math.floor((y_min - oy) / res)))
+    r1 = min(h, int(math.ceil((y_max - oy) / res)))
+    if c1 > c0 and r1 > r0:
+        grid[r0:r1, c0:c1] = val
+
+
+def test_warehouse_playground_clean_measurement_and_back_to_back_split() -> None:
+    """Verify full 12-rack warehouse layout with occluded walls and back-to-back pairs."""
+    import json
+
+    from builtin_interfaces.msg import Time
+    from grab_perception.semantic_fusion import (
+        estimate_dominant_wall_yaw,
+        extract_post_centroids,
+        fit_clean_racks,
+        SemanticObstacleGrid,
+    )
+    from grab_perception.semantic_keepout_mapper_node import (
+        _make_keepout_markers,
+        _serialize_racks_json,
+    )
+    from visualization_msgs.msg import Marker
+
+    res = 0.05
+    ox, oy = -7.0, -5.5
+    grid = np.zeros((220, 280), dtype=np.int16)
+
+    # Outer walls at y = +/-5.0, x = -6.5/+6.5 with 0.6 m occluded gaps and broken specks.
+    for wall_y in (-5.0, 5.0):
+        # Continuous wall segments interrupted by 0.6 m blind spots behind racks.
+        for x0, x1 in (
+            (-6.5, -3.2), (-2.6, -1.6), (-1.0, 1.0), (1.6, 2.6), (3.2, 6.5)
+        ):
+            _stamp_world_box(grid, res, ox, oy, x0, x1, wall_y - 0.05, wall_y + 0.05)
+        # Broken occluded wall specks (0.10 m and 0.30 m) inside the gaps along y = +/-5.0.
+        for sx, sw in ((-2.90, 0.10), (-1.30, 0.30), (1.30, 0.10), (2.90, 0.32)):
+            _stamp_world_box(
+                grid, res, ox, oy, sx - 0.5 * sw, sx + 0.5 * sw, wall_y - 0.04, wall_y + 0.04
+            )
+    for wall_x in (-6.5, 6.5):
+        _stamp_world_box(grid, res, ox, oy, wall_x - 0.05, wall_x + 0.05, -5.0, 5.0)
+
+    # 12 warehouse_playground racks (1.80 m x 0.45 m, 6 posts each).
+    expected_centers = [
+        (-1.8, -4.15), (1.8, -4.15),
+        (-1.8, -1.75), (1.8, -1.75),
+        (-1.8, -1.20), (1.8, -1.20),
+        (-1.8, 1.20), (1.8, 1.20),
+        (-1.8, 1.75), (1.8, 1.75),
+        (-1.8, 4.15), (1.8, 4.15),
+    ]
+    for rcx, rcy in expected_centers:
+        for px, py in _rack_posts(rcx, rcy, 0.0):
+            _stamp_world_box(grid, res, ox, oy, px - 0.025, px + 0.025, py - 0.025, py + 0.025)
+
+    dom_yaw = estimate_dominant_wall_yaw(grid, res, max_post_extent_m=0.22)
+    assert dom_yaw is not None
+    assert abs(dom_yaw) < math.radians(2.0)
+
+    posts = extract_post_centroids(
+        grid, res, ox, oy, max_post_extent_m=0.22, wall_buffer_m=0.30, extend_wall_lines=True
+    )
+    # Zero posts along the y = +/-5.0 outer walls.
+    assert all(abs(py) < 4.65 for _, py in posts), f'Wall speck leaked into posts: {posts}'
+    assert len(posts) == 72
+
+    racks = fit_clean_racks(
+        posts, occ_grid=grid, resolution=res, origin_x=ox, origin_y=oy, dominant_yaw_rad=dom_yaw
+    )
+    assert len(racks) == 12, f'Expected 12 split individual racks, got {len(racks)}: {racks}'
+
+    # Verify zero fake wall racks and centimeter-accurate measurements on all 12 racks.
+    unmatched = list(expected_centers)
+    for idx, rack in enumerate(racks, start=1):
+        assert rack.rack_id == idx
+        assert rack.source == 'post_grid'
+        assert rack.num_posts == 6
+        assert abs(rack.cy) < 4.65, f'Fake wall rack detected at y={rack.cy}'
+        assert abs(rack.length_m - 1.80) <= 0.08, f'Bad length {rack.length_m}'
+        assert abs(rack.width_m - 0.45) <= 0.08, f'Bad width {rack.width_m}'
+        assert abs(rack.yaw_rad) <= math.radians(3.0)
+        best = min(unmatched, key=lambda c: math.hypot(c[0] - rack.cx, c[1] - rack.cy))
+        err_c = math.hypot(best[0] - rack.cx, best[1] - rack.cy)
+        assert err_c <= 0.06, f'Center error {err_c:.3f} m for rack {rack} vs {best}'
+        unmatched.remove(best)
+    assert not unmatched
+
+    # Verify RViz markers (CUBE, dimensioned TEXT_VIEW_FACING, LINE_STRIP) and JSON output.
+    obs_grid = SemanticObstacleGrid(resolution=res)
+    obs_grid.update_rack_geometry(
+        posts, dominant_yaw_rad=dom_yaw, occ_grid=grid, origin_x=ox, origin_y=oy
+    )
+    assert len(obs_grid.detected_racks) == 12
+    markers = _make_keepout_markers([], 'map', Time(), detected_racks=obs_grid.detected_racks)
+    cubes = [m for m in markers.markers if m.type == Marker.CUBE]
+    labels = [m for m in markers.markers if m.type == Marker.TEXT_VIEW_FACING]
+    outlines = [m for m in markers.markers if m.type == Marker.LINE_STRIP]
+    assert len(cubes) == 12
+    assert len(labels) == 12
+    assert len(outlines) == 12
+    assert labels[0].text.startswith('RACK A (1.8') and labels[0].text.endswith('m)')
+    assert len(outlines[0].points) == 5
+    assert abs(outlines[0].points[0].z - 0.03) < 1e-6
+
+    payload = json.loads(_serialize_racks_json(obs_grid.detected_racks))
+    assert len(payload) == 12
+    assert payload[0]['name'] == 'A'
+    assert set(payload[0].keys()) == {
+        'id', 'name', 'cx', 'cy', 'length_m', 'width_m',
+        'yaw_deg', 'height_m', 'num_posts', 'source',
+    }
+
+
+def test_partial_four_post_rack_and_scattered_noise_rejection() -> None:
+    """Verify partial 4-post rack measures cleanly while scattered 5-point noise is rejected."""
+    from grab_perception.semantic_fusion import fit_clean_racks
+
+    # Partial 4-post view of a single 1.80 m x 0.45 m rack (west bay only: 0.88 x 0.41 span).
+    partial_posts = [
+        (-2.68, -1.955), (-1.80, -1.955),
+        (-2.68, -1.545), (-1.80, -1.545),
+    ]
+    racks = fit_clean_racks(partial_posts)
+    assert len(racks) == 1
+    r = racks[0]
+    assert abs(r.length_m - 0.92) <= 0.05
+    assert abs(r.width_m - 0.45) <= 0.05
+    assert abs(r.yaw_rad) <= math.radians(3.0)
+    assert abs(r.cx - (-2.24)) <= 0.04
+    assert abs(r.cy - (-1.75)) <= 0.04
+
+    # Partial 8-post view of a back-to-back pair must still split into two 0.92 x 0.45 racks.
+    partial_pair = partial_posts + [
+        (-2.68, -1.405), (-1.80, -1.405),
+        (-2.68, -0.995), (-1.80, -0.995),
+    ]
+    pair_racks = fit_clean_racks(partial_pair)
+    assert len(pair_racks) == 2
+    for pr in pair_racks:
+        assert abs(pr.length_m - 0.92) <= 0.05
+        assert abs(pr.width_m - 0.45) <= 0.05
+        assert abs(pr.yaw_rad) <= math.radians(3.0)
+
+    # Scattered non-rectangular cluster of 5 random points must be rejected completely.
+    scattered_5 = [
+        (3.00, 2.00), (3.42, 2.28), (3.85, 2.06), (3.30, 2.65), (3.70, 2.52),
+    ]
+    assert fit_clean_racks(scattered_5) == []
+
+
+def test_rotated_warehouse_and_solid_block_racks() -> None:
+    """Verify geometry-agnostic rotated racks and solid-sided racks in occupancy grids."""
+    from grab_perception.semantic_fusion import fit_clean_racks
+
+    # Two back-to-back racks rotated 32 degrees (no axis-aligned assumptions).
+    yaw = math.radians(32.0)
+    nx, ny = -math.sin(yaw), math.cos(yaw)
+    c1 = (2.0, 2.0)
+    c2 = (2.0 + 0.55 * nx, 2.0 + 0.55 * ny)
+    posts = _rack_posts(c1[0], c1[1], yaw) + _rack_posts(c2[0], c2[1], yaw)
+    racks = fit_clean_racks(posts, dominant_yaw_rad=yaw)
+    assert len(racks) == 2
+    for r in racks:
+        assert abs(r.length_m - 1.80) <= 0.05
+        assert abs(r.width_m - 0.45) <= 0.05
+        assert abs(r.yaw_rad - yaw) <= math.radians(3.0)
+
+    # Solid-sided rack (1.80 x 0.45 m) + square pallet (1.0 x 0.85 m) in occupancy grid.
+    res = 0.05
+    ox, oy = -2.0, -2.0
+    grid = np.zeros((160, 160), dtype=np.int16)
+    _stamp_world_box(grid, res, ox, oy, -1.8, 5.8, 4.9, 5.0)
+    _stamp_world_box(grid, res, ox, oy, 1.0, 2.8, 1.0, 1.45)
+    _stamp_world_box(grid, res, ox, oy, 3.8, 4.8, 1.0, 1.85)  # square pallet -> rejected
+
+    solid_racks = fit_clean_racks([], occ_grid=grid, resolution=res, origin_x=ox, origin_y=oy)
+    assert len(solid_racks) == 1
+    sr = solid_racks[0]
+    assert sr.source == 'solid_block'
+    assert abs(sr.length_m - 1.80) <= 0.08
+    assert abs(sr.width_m - 0.45) <= 0.08
+    assert abs(sr.cx - 1.90) <= 0.06 and abs(sr.cy - 1.225) <= 0.06
+
+
+def test_rack_index_to_name() -> None:
+    """Verify 1-based Excel-style rack naming and invalid index rejection."""
+    from grab_perception.semantic_fusion import rack_index_to_name
+    import pytest
+
+    assert rack_index_to_name(1) == 'A'
+    assert rack_index_to_name(2) == 'B'
+    assert rack_index_to_name(26) == 'Z'
+    assert rack_index_to_name(27) == 'AA'
+    assert rack_index_to_name(28) == 'AB'
+    assert rack_index_to_name(52) == 'AZ'
+    assert rack_index_to_name(53) == 'BA'
+
+    for bad in (0, -1, -10):
+        with pytest.raises(ValueError):
+            rack_index_to_name(bad)
+
+
+def test_rack_name_registry_persistence_and_jitter() -> None:
+    """Verify RackNameRegistry keeps stable A/B/C names under jitter and new earlier racks."""
+    from grab_perception.semantic_fusion import DetectedRack, RackNameRegistry
+
+    def _make_rack(rid: int, cx: float, cy: float) -> DetectedRack:
+        return DetectedRack(
+            rack_id=rid,
+            cx=cx,
+            cy=cy,
+            length_m=1.50,
+            width_m=0.50,
+            yaw_rad=0.0,
+            height_m=0.85,
+            num_posts=4,
+            source='post_grid',
+        )
+
+    reg = RackNameRegistry(match_radius_m=0.60)
+    first = reg.assign_names([_make_rack(1, 2.0, 4.0), _make_rack(2, 2.0, 1.0)])
+    by_y = {round(r.cy): r.name for r in first}
+    assert by_y[1] == 'A'
+    assert by_y[4] == 'B'
+
+    second = reg.assign_names([
+        _make_rack(1, -3.0, -3.0),
+        _make_rack(2, 2.08, 0.94),
+        _make_rack(3, 1.95, 4.09),
+    ])
+    names_by_approx = {round(r.cy): r.name for r in second}
+    assert names_by_approx[1] == 'A'
+    assert names_by_approx[4] == 'B'
+    assert names_by_approx[-3] == 'C'
+
+
+def test_extract_scan_post_centroids() -> None:
+    """Verify scan post extractor keeps 4 isolated rack posts and rejects walls and noise."""
+    from grab_perception.semantic_fusion import extract_scan_post_centroids
+
+    post_centers = [
+        (1.50, -0.60),
+        (1.50, 0.60),
+        (2.10, -0.60),
+        (2.10, 0.60),
+    ]
+    pts: list[tuple[float, float]] = []
+    for px, py in post_centers:
+        for d in (-0.018, 0.0, 0.018):
+            pts.append((px, py + d))
+    # Single-point noise spike.
+    pts.append((3.00, 0.10))
+    # Continuous wall along x = 4.0 m, omitting rays occluded by the nearer rack posts.
+    post_angle_ranges = [
+        (
+            math.atan2(py - 0.03, px),
+            math.atan2(py + 0.03, px),
+        )
+        for px, py in post_centers
+    ]
+    for wy in np.linspace(-1.5, 1.5, 80):
+        ang = math.atan2(float(wy), 4.0)
+        if any(lo <= ang <= hi for lo, hi in post_angle_ranges):
+            continue
+        pts.append((4.0, float(wy)))
+
+    # Order points by polar scan angle.
+    arr = np.asarray(pts, dtype=np.float64)
+    angles = np.arctan2(arr[:, 1], arr[:, 0])
+    scan_xy = arr[np.argsort(angles)]
+
+    extracted = extract_scan_post_centroids(scan_xy)
+    assert extracted.shape == (4, 2)
+    remaining = list(post_centers)
+    for ex, ey in extracted:
+        best = min(remaining, key=lambda c: math.hypot(c[0] - ex, c[1] - ey))
+        assert math.hypot(best[0] - ex, best[1] - ey) < 0.04
+        remaining.remove(best)
+    assert not remaining
+
+
+def test_live_post_accumulator_and_arbitrary_rack_dimensions() -> None:
+    """Verify LivePostAccumulator + fit_clean_racks measures unknown 1.35x0.62 m rack."""
+    from grab_perception.semantic_fusion import (
+        fit_clean_racks,
+        LivePostAccumulator,
+        RackNameRegistry,
+    )
+
+    acc = LivePostAccumulator(bin_m=0.12, min_hits=3, merge_radius_m=0.15)
+    # 1.35 m x 0.62 m rack centered at (2.0, 1.5) -> post centers at +/-0.655, +/-0.29 (pad=0.04).
+    true_posts = np.array([
+        [2.0 - 0.655, 1.5 - 0.29],
+        [2.0 + 0.655, 1.5 - 0.29],
+        [2.0 - 0.655, 1.5 + 0.29],
+        [2.0 + 0.655, 1.5 + 0.29],
+    ], dtype=np.float64)
+    dynamic_pt = np.array([[0.50, 0.50]], dtype=np.float64)
+    exclude = [(0.50, 0.50, 0.35)]
+
+    offsets = [(0.0, 0.0), (0.01, -0.01), (-0.01, 0.01)]
+    for step, (dx, dy) in enumerate(offsets, start=1):
+        frame = np.vstack([true_posts + np.array([dx, dy]), dynamic_pt])
+        acc.add_points(frame, exclude_circles=exclude)
+        if step < 3:
+            assert acc.confirmed_centroids(exclude_circles=exclude) == []
+
+    confirmed = acc.confirmed_centroids(exclude_circles=exclude)
+    assert len(confirmed) == 4
+    merged = acc.merge_with_map_posts([], exclude_circles=exclude)
+    assert len(merged) == 4
+
+    racks = fit_clean_racks(merged)
+    assert len(racks) == 1
+    r = racks[0]
+    assert r.name == 'A'
+    assert abs(r.length_m - 1.35) < 0.04
+    assert abs(r.width_m - 0.62) < 0.04
+    assert abs(r.cx - 2.0) < 0.04 and abs(r.cy - 1.5) < 0.04
+
+    reg = RackNameRegistry()
+    grid = SemanticObstacleGrid(resolution=0.05)
+    grid.update_rack_geometry(merged, name_registry=reg)
+    assert len(grid.detected_racks) == 1
+    assert grid.detected_racks[0].name == 'A'

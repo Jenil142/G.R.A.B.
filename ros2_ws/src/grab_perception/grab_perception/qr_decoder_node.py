@@ -23,6 +23,7 @@
 import json
 
 import cv2
+from geometry_msgs.msg import PoseStamped
 from grab_perception.qr_decoder import (
     decode_qr_frame,
     draw_qr_overlay,
@@ -32,7 +33,6 @@ from grab_perception.qr_decoder import (
 )
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseStamped
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy

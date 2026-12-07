@@ -267,3 +267,17 @@ def test_pyzbar_backend_optional_and_auto_dedup(monkeypatch: pytest.MonkeyPatch)
     merged = decode_qr_frame(frame, backend='auto')
     assert len(merged) == 2
     assert {d.raw_text for d in merged} == {'BOX-A001', 'BOX-A003'}
+
+
+def test_decode_qr_frame_survives_opencv_error():
+    """Verify degenerate OpenCV QR contours raising cv2.error do not crash decoding."""
+    class _BrokenDetector:
+
+        def detectAndDecodeMulti(self, _img):
+            raise cv2.error('zero contourArea')
+
+        def detectAndDecode(self, _img):
+            raise cv2.error('zero contourArea')
+
+    blank = np.full((120, 120, 3), 255, dtype=np.uint8)
+    assert decode_qr_frame(blank, backend='opencv', detector=_BrokenDetector()) == []
