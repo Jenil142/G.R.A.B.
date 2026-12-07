@@ -27,6 +27,9 @@ manipulation_skill_server:
     default_box_height_m: 0.12
     default_box_depth_m: 0.12
     default_dropoff_height_m: 0.35
+    dropoff_slide_m: 0.15
+    dropoff_approach_clearance_m: 0.015
+    dropoff_release_clearance_m: 0.004
 
     # Joint limits (safety clamp, matching grab_usd_robot.urdf.xacro)
     # mast_rotation_joint uses continuous unidirectional 360-deg forward rotation (no motor reversal)

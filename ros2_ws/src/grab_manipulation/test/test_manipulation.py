@@ -221,3 +221,5 @@ def test_create_policy_factory_and_params_yaml() -> None:
     assert srv['base_hold_rate_hz'] >= 5.0
     assert srv['base_settle_sec'] >= 0.2
     assert srv['slab_settle_sec'] >= 0.5
+    assert 0.11 <= srv['dropoff_slide_m'] <= 0.165
+    assert srv['dropoff_approach_clearance_m'] > srv['dropoff_release_clearance_m'] > 0.0

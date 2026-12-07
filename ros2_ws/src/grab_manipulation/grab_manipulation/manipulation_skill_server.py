@@ -98,6 +98,15 @@ class ManipulationSkillServer(Node):
         self.default_dropoff_height_m = float(
             self.declare_parameter('default_dropoff_height_m', 0.35).value
         )
+        self.dropoff_slide_m = float(
+            self.declare_parameter('dropoff_slide_m', 0.15).value
+        )
+        self.dropoff_approach_clearance_m = float(
+            self.declare_parameter('dropoff_approach_clearance_m', 0.015).value
+        )
+        self.dropoff_release_clearance_m = float(
+            self.declare_parameter('dropoff_release_clearance_m', 0.004).value
+        )
         self.shelf_lift_clearance_m = float(
             self.declare_parameter('shelf_lift_clearance_m', 0.025).value
         )
@@ -851,7 +860,10 @@ class ManipulationSkillServer(Node):
         front_mast = self._geom.forward_mast_target(
             slab_mast, 0.0, self.mast_tolerance_rad
         )
-        slab_pick_lift = self._geom.lift_for_slab_pick(slab_height_m=slab_h)
+        slab_pick_lift = self._geom.lift_for_slab_drop(
+            slab_height_m=slab_h,
+            clearance_above_slab_m=self.slab_release_clearance_m,
+        )
         slab_clear_lift = self._geom.lift_for_slab_drop(
             slab_height_m=slab_h,
             clearance_above_slab_m=self.slab_approach_clearance_m,
@@ -859,21 +871,32 @@ class ManipulationSkillServer(Node):
         slab_slide = self._geom.rear_slab_slide_extension(
             box_depth_m=self.default_box_depth_m
         )
-        dropoff_lift = self._geom.lift_for_slab_drop(
+        dropoff_approach_lift = self._geom.lift_for_slab_drop(
             slab_height_m=dropoff_h,
-            clearance_above_slab_m=self.slab_release_clearance_m,
+            clearance_above_slab_m=self.dropoff_approach_clearance_m,
         )
-        dropoff_slide = self._geom.clamp_slide(0.11)
+        dropoff_release_lift = self._geom.lift_for_slab_drop(
+            slab_height_m=dropoff_h,
+            clearance_above_slab_m=self.dropoff_release_clearance_m,
+        )
+        dropoff_slide = self._geom.clamp_slide(self.dropoff_slide_m)
 
-        # 1. Rotate to rear slab & align lift
+        self.get_logger().info(
+            f'PlaceBox geometry (base locked): slab_h={slab_h:.4f} m, '
+            f'slab_pick_lift={slab_pick_lift:.4f} m, slab_clear_lift={slab_clear_lift:.4f} m, '
+            f'dropoff_h={dropoff_h:.4f} m, dropoff_approach_lift={dropoff_approach_lift:.4f} m, '
+            f'dropoff_release_lift={dropoff_release_lift:.4f} m, dropoff_slide={dropoff_slide:.4f} m'
+        )
+
+        # 1. Rotate to rear slab & align lift (base stationary)
         if not self._drive_mast_lift_with_policy(
             slab_mast, slab_pick_lift, 0.0, 0.16, goal_handle, deadline,
             lambda: _pub_fb('ROTATE_TO_SLAB', 0.16),
         ):
             return _fail('Failed during ROTATE_TO_SLAB')
 
-        # 2. Extend to slab box, engage vacuum, retract onto plate, then lift clear
-        _pub_fb('PICK_FROM_SLAB', 0.32)
+        # 2. Extend to slab box, engage vacuum, lift off slab FIRST, then retract onto plate
+        _pub_fb('PICK_FROM_SLAB', 0.30)
         if not self._send_trajectory_sync(
             slab_mast, slab_pick_lift, slab_slide, self.slide_segment_sec,
             goal_handle, deadline,
@@ -882,42 +905,57 @@ class ManipulationSkillServer(Node):
         if not self._set_vacuum(True):
             return _fail('Failed engaging vacuum on rear slab box')
         time.sleep(max(0.05, self.vacuum_dwell_sec))
+        with self._state_lock:
+            attached = self._box_attached
+        if self.require_vacuum_attachment and not attached:
+            return _fail('Vacuum engaged on rear slab but no box attachment confirmed')
+
+        # Lift straight up off rear slab (clearing Bay 1 & Bay 2) before pulling onto plate
+        _pub_fb('PICK_FROM_SLAB', 0.40)
         if not self._send_trajectory_sync(
-            slab_mast, slab_pick_lift, 0.0, self.slide_segment_sec,
+            slab_mast, slab_clear_lift, slab_slide, 0.6,
+            goal_handle, deadline,
+        ):
+            return _fail('Failed lifting box off rear slab')
+        if not self._send_trajectory_sync(
+            slab_mast, slab_clear_lift, 0.0, self.slide_segment_sec,
             goal_handle, deadline,
         ):
             return _fail('Failed pulling box onto carriage plate from rear slab')
-        if not self._send_trajectory_sync(
-            slab_mast, slab_clear_lift, 0.0, 0.6,
-            goal_handle, deadline,
-        ):
-            return _fail('Failed lifting clear from rear slab')
 
-        # 3. Rotate forward (continuing 360-deg cycle) to dropoff orientation
+        # 3. Verify base still steady, then rotate forward (+180 deg, no reversal) to dropoff
+        if not self._wait_for_base_stationary(goal_handle, deadline):
+            return _fail('Robot base moved before ROTATE_TO_FRONT')
         if not self._drive_mast_lift_with_policy(
-            front_mast, dropoff_lift, 0.0, 0.60, goal_handle, deadline,
+            front_mast, dropoff_approach_lift, 0.0, 0.60, goal_handle, deadline,
             lambda: _pub_fb('ROTATE_TO_FRONT', 0.60),
         ):
             return _fail('Failed during ROTATE_TO_FRONT')
 
-        # 4. Extend slide at dropoff height
-        _pub_fb('APPROACH_DROPOFF', 0.78)
+        # 4. Push box out over destination surface at approach height, then lower to release
+        _pub_fb('APPROACH_DROPOFF', 0.74)
         if not self._send_trajectory_sync(
-            front_mast, dropoff_lift, dropoff_slide, self.slide_segment_sec,
+            front_mast, dropoff_approach_lift, dropoff_slide, self.slide_segment_sec,
             goal_handle, deadline,
         ):
-            return _fail('Failed during APPROACH_DROPOFF')
+            return _fail('Failed pushing box out over destination')
+        if not self._drive_mast_lift_with_policy(
+            front_mast, dropoff_release_lift, dropoff_slide, 0.82, goal_handle, deadline,
+            lambda: _pub_fb('APPROACH_DROPOFF', 0.82),
+        ):
+            return _fail('Failed lowering box onto destination')
 
-        # 5. Release vacuum & settle
+        # 5. Release vacuum & wait for box to settle cleanly on destination surface
         _pub_fb('RELEASE_AT_DROPOFF', 0.88)
         if not self._set_vacuum(False):
             return _fail('Failed during RELEASE_AT_DROPOFF')
         time.sleep(max(0.25, self.slab_settle_sec))
 
-        # 6. Retract & stow
-        _pub_fb('STOW', 0.95)
+        # 6. Retract slide cleanly away from placed box & stow manipulator
+        _pub_fb('STOW', 0.94)
         if not self._send_trajectory_sync(
-            front_mast, dropoff_lift, 0.0, self.slide_segment_sec, goal_handle, deadline
+            front_mast, dropoff_approach_lift, 0.0, self.slide_segment_sec,
+            goal_handle, deadline,
         ):
             return _fail('Failed retracting after dropoff')
         if not self._drive_mast_lift_with_policy(
