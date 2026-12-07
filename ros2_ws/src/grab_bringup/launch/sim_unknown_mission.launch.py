@@ -115,13 +115,18 @@ def generate_launch_description():
         executable='gazebo_vacuum_bridge',
         name='gazebo_vacuum_bridge',
         output='screen',
-        parameters=[
-            default_manip_params,
-            {
-                'use_sim_time': True,
-                'world_name': world_name,
-            },
-        ],
+        parameters=[{
+            'use_sim_time': True,
+            'world_name': ParameterValue(world_name, value_type=str),
+            'robot_model_name': 'grab_robot',
+            'robot_base_frame': 'base_footprint',
+            'tcp_frame': 'suction_tcp_frame',
+            'world_frame': 'odom',
+            'attach_radius_m': 0.14,
+            'box_depth_offset_m': 0.062,
+            'box_prefix': 'qr_box',
+            'update_rate_hz': 25.0,
+        }],
         condition=IfCondition(use_manipulation_skills),
     )
 

@@ -936,11 +936,15 @@ class UnknownWarehouseCoordinatorNode(Node):
         lat_m = 0.0
         target_lift_m = 0.0
         if self._matched_record is not None:
-            target_lift_m = self._matched_record.lift_m
             if self._matched_record.base_xyz is not None:
                 lat_m = clamp_lateral_offset(
                     -self._matched_record.base_xyz[1], max_abs_m=0.80
                 )
+                target_lift_m = self._geom.lift_from_tcp_z(
+                    self._matched_record.base_xyz[2]
+                )
+            else:
+                target_lift_m = self._matched_record.lift_m
         else:
             fresh_pre = self._get_fresh_qr_xyz(verified_qr, max_age_sec=3.0)
             if fresh_pre is not None:
@@ -1060,6 +1064,10 @@ class UnknownWarehouseCoordinatorNode(Node):
         )
         target_x_base = 0.135 + min(0.165, dist_final) + 0.060
         target_y_base = -lat_final
+        self.get_logger().info(
+            f'Calling PickBox for {verified_qr}: base_xyz=({target_x_base:.3f}, '
+            f'{target_y_base:.3f}, {box_z_base:.3f}) from cam_xyz={final_xyz}'
+        )
 
         def _make_pick_goal() -> PickBox.Goal:
             g = PickBox.Goal()
