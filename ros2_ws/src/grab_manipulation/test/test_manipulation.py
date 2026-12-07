@@ -23,6 +23,10 @@
 import math
 from pathlib import Path
 
+from grab_manipulation.gazebo_vacuum_bridge import (
+    compose_transforms,
+    GzPoseStreamParser,
+)
 from grab_manipulation.kinematics import (
     ManipulatorGeometry,
     shortest_angular_diff,
@@ -198,4 +202,128 @@ def test_create_policy_factory_and_params_yaml() -> None:
         data = yaml.safe_load(f)
     srv = data['manipulation_skill_server']['ros__parameters']
     assert srv['policy_type'] == 'kinematic_baseline'
-    assert srv['rear_slab_height_m'] == pytest.approx(0.3331, abs=1e-6)
+    assert srv['rear_slab_height_m'] == pytest.approx(0.335, abs=1e-6)
+    assert srv['shelf_lift_clearance_m'] == pytest.approx(0.008, abs=1e-6)
+    assert srv['slab_approach_clearance_m'] == pytest.approx(0.012, abs=1e-6)
+    assert srv['slab_release_clearance_m'] == pytest.approx(0.004, abs=1e-6)
+    assert srv['dropoff_slide_m'] == pytest.approx(0.155, abs=1e-6)
+    assert srv['require_vacuum_attachment'] is True
+
+    bridge = data['gazebo_vacuum_bridge']['ros__parameters']
+    assert bridge['attach_radius_m'] == pytest.approx(0.14, abs=1e-6)
+    assert bridge['box_depth_offset_m'] == pytest.approx(0.062, abs=1e-6)
+    assert bridge['robot_model_name'] == 'grab_robot'
+
+
+def test_compose_transforms() -> None:
+    """Verify compose_transforms combines 3D position and quaternion rotation."""
+    # Identity composition
+    pos, quat = compose_transforms(
+        (1.0, 2.0, 3.0), (0.0, 0.0, 0.0, 1.0),
+        (0.5, -0.25, 0.1), (0.0, 0.0, 0.0, 1.0),
+    )
+    assert pos == pytest.approx((1.5, 1.75, 3.1), abs=1e-6)
+    assert quat == pytest.approx((0.0, 0.0, 0.0, 1.0), abs=1e-6)
+
+    # +90 deg yaw for T1, local +X offset in T2 -> +Y in world
+    half_pi_z = math.sin(math.pi / 4.0)
+    half_pi_w = math.cos(math.pi / 4.0)
+    pos2, quat2 = compose_transforms(
+        (2.0, -1.0, 0.0), (0.0, 0.0, half_pi_z, half_pi_w),
+        (0.4, 0.0, 0.5), (0.0, 0.0, half_pi_z, half_pi_w),
+    )
+    assert pos2 == pytest.approx((2.0, -0.6, 0.5), abs=1e-6)
+    # 90 deg + 90 deg = 180 deg around Z -> (0, 0, 1, 0)
+    assert quat2[0] == pytest.approx(0.0, abs=1e-6)
+    assert quat2[1] == pytest.approx(0.0, abs=1e-6)
+    assert abs(quat2[2]) == pytest.approx(1.0, abs=1e-6)
+    assert quat2[3] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_gz_pose_stream_parser() -> None:
+    """Verify GzPoseStreamParser handles Pose_V blocks, omitted zero fields, and :: links."""
+    sample = """
+header {
+  stamp {
+    sec: 42
+    nsec: 500000000
+  }
+}
+pose {
+  name: "qr_box_018"
+  id: 553
+  position {
+    x: -2.005
+    y: -1.07
+    z: 0.41
+  }
+  orientation {
+    x: 0
+    y: 0
+    z: 0.7
+    w: 0.714
+  }
+}
+pose {
+  name: "grab_robot"
+  id: 10
+  position {
+    x: 1.25
+    y: -0.5
+  }
+}
+pose {
+  name: "grab_robot::base_link"
+  id: 11
+  position {
+    x: 9.9
+    y: 9.9
+    z: 9.9
+  }
+  orientation {
+    x: 0.1
+    y: 0.2
+    z: 0.3
+    w: 0.9
+  }
+}
+"""
+    # Feed in small arbitrary chunks to verify cross-chunk brace/token tracking
+    parser = GzPoseStreamParser()
+    results = []
+    chunk_size = 17
+    for idx in range(0, len(sample), chunk_size):
+        results.extend(parser.feed(sample[idx : idx + chunk_size]))
+
+    assert len(results) == 2
+
+    name0, pos0, ori0 = results[0]
+    assert name0 == 'qr_box_018'
+    assert pos0 == pytest.approx((-2.005, -1.07, 0.41), abs=1e-6)
+    assert ori0 == pytest.approx((0.0, 0.0, 0.7, 0.714), abs=1e-6)
+
+    name1, pos1, ori1 = results[1]
+    assert name1 == 'grab_robot'
+    assert pos1 == pytest.approx((1.25, -0.5, 0.0), abs=1e-6)
+    assert ori1 == pytest.approx((0.0, 0.0, 0.0, 1.0), abs=1e-6)
+
+    # Also verify line-by-line feeding and partial orientation omission
+    parser.reset()
+    partial_sample = (
+        'pose {\n'
+        '  name: "qr_box_028"\n'
+        '  position {\n'
+        '    z: 0.56\n'
+        '  }\n'
+        '  orientation {\n'
+        '    z: 0.7071\n'
+        '  }\n'
+        '}\n'
+    )
+    line_results = []
+    for line in partial_sample.splitlines(keepends=True):
+        line_results.extend(parser.feed(line))
+    assert len(line_results) == 1
+    assert line_results[0][0] == 'qr_box_028'
+    assert line_results[0][1] == pytest.approx((0.0, 0.0, 0.56), abs=1e-6)
+    assert line_results[0][2] == pytest.approx((0.0, 0.0, 0.7071, 1.0), abs=1e-6)

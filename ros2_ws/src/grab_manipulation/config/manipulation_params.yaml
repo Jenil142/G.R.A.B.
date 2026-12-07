@@ -13,7 +13,7 @@ manipulation_skill_server:
     # Robot geometry (defaults match grab_usd_description CAD)
     base_frame: "base_footprint"
     tcp_frame: "suction_tcp_frame"
-    rear_slab_height_m: 0.3331
+    rear_slab_height_m: 0.335
     rear_slab_x_m: -0.12107321
     rear_slab_y_m: 0.00003599
     mast_x_m: 0.09392237
@@ -35,22 +35,25 @@ manipulation_skill_server:
     slide_max_m: 0.165
 
     # Operational clearances & tolerances (minimal deterministic plumbing)
-    shelf_lift_clearance_m: 0.025
-    slab_approach_clearance_m: 0.035
-    slab_release_clearance_m: 0.008
+    shelf_lift_clearance_m: 0.008
+    slab_approach_clearance_m: 0.012
+    slab_release_clearance_m: 0.004
     mast_tolerance_rad: 0.04
     lift_tolerance_m: 0.008
     vacuum_dwell_sec: 0.45
     slide_segment_sec: 1.0
     stow_lift_m: 0.0
-    require_vacuum_attachment: false
+    dropoff_slide_m: 0.155
+    require_vacuum_attachment: true
 
 gazebo_vacuum_bridge:
   ros__parameters:
     world_name: "warehouse_playground"
+    robot_model_name: "grab_robot"
+    robot_base_frame: "base_footprint"
     tcp_frame: "suction_tcp_frame"
     world_frame: "odom"
-    attach_radius_m: 0.18
-    box_depth_offset_m: 0.06
+    attach_radius_m: 0.14
+    box_depth_offset_m: 0.062
     box_prefix: "qr_box"
     update_rate_hz: 25.0

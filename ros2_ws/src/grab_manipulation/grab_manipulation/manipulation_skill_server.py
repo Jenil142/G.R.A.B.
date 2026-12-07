@@ -92,13 +92,13 @@ class ManipulationSkillServer(Node):
             self.declare_parameter('default_dropoff_height_m', 0.35).value
         )
         self.shelf_lift_clearance_m = float(
-            self.declare_parameter('shelf_lift_clearance_m', 0.025).value
+            self.declare_parameter('shelf_lift_clearance_m', 0.008).value
         )
         self.slab_approach_clearance_m = float(
-            self.declare_parameter('slab_approach_clearance_m', 0.035).value
+            self.declare_parameter('slab_approach_clearance_m', 0.012).value
         )
         self.slab_release_clearance_m = float(
-            self.declare_parameter('slab_release_clearance_m', 0.008).value
+            self.declare_parameter('slab_release_clearance_m', 0.004).value
         )
         self.mast_tolerance_rad = float(
             self.declare_parameter('mast_tolerance_rad', 0.04).value
@@ -113,8 +113,11 @@ class ManipulationSkillServer(Node):
             self.declare_parameter('slide_segment_sec', 1.0).value
         )
         self.stow_lift_m = float(self.declare_parameter('stow_lift_m', 0.0).value)
+        self.dropoff_slide_m = float(
+            self.declare_parameter('dropoff_slide_m', 0.155).value
+        )
         self.require_vacuum_attachment = bool(
-            self.declare_parameter('require_vacuum_attachment', False).value
+            self.declare_parameter('require_vacuum_attachment', True).value
         )
 
         self._geom = ManipulatorGeometry(
@@ -132,7 +135,7 @@ class ManipulationSkillServer(Node):
                 self.declare_parameter('rear_slab_y_m', 0.00003599).value
             ),
             rear_slab_height_m=float(
-                self.declare_parameter('rear_slab_height_m', 0.3331).value
+                self.declare_parameter('rear_slab_height_m', 0.335).value
             ),
             mast_continuous=bool(
                 self.declare_parameter('mast_continuous', True).value
@@ -467,6 +470,32 @@ class ManipulationSkillServer(Node):
                 else self.default_box_height_m
             )
 
+            def _pub_fb(phase: str, progress: float) -> None:
+                with self._state_lock:
+                    self._active_phase = phase
+                    vac = self._vacuum_engaged
+                mp, _, lp, _, sp = self._get_joint_snapshot()
+                fb = PickBox.Feedback()
+                fb.phase = phase
+                fb.progress = float(progress)
+                fb.mast_position_rad = float(mp)
+                fb.lift_position_m = float(lp)
+                fb.slide_position_m = float(sp)
+                fb.vacuum_engaged = bool(vac)
+                goal_handle.publish_feedback(fb)
+
+            def _fail(msg: str) -> PickBox.Result:
+                self._set_vacuum(False)
+                with self._state_lock:
+                    self._active_phase = 'FAILED'
+                result.success = False
+                result.message = msg
+                if goal_handle.is_cancel_requested:
+                    goal_handle.canceled()
+                else:
+                    goal_handle.abort()
+                return result
+
             self._policy.reset()
             target_x, target_y, target_z = self._resolve_target_box_base_xyz(goal)
             with self._state_lock:
@@ -474,6 +503,18 @@ class ManipulationSkillServer(Node):
 
             cur_mast, _, _, _, _ = self._get_joint_snapshot()
             pick_heading = self._geom.mast_angle_for_base_point(target_x, target_y)
+            front_face_radial = (
+                math.hypot(target_x - self._geom.mast_x_m, target_y)
+                - 0.5 * self.default_box_depth_m
+            )
+            max_reach = self._geom.tcp_base_radial_m + self._geom.slide_max_m + 0.03
+            if front_face_radial > max_reach or abs(pick_heading) > 0.50:
+                self.get_logger().warning(
+                    f'Target box out of physical reach: radial={front_face_radial:.3f}m '
+                    f'(max={max_reach:.3f}m), heading={pick_heading:.3f}rad'
+                )
+                return _fail('Target box out of physical reach')
+
             pick_mast = self._geom.forward_mast_target(
                 cur_mast, pick_heading, self.mast_tolerance_rad
             )
@@ -506,32 +547,6 @@ class ManipulationSkillServer(Node):
             slab_slide = self._geom.rear_slab_slide_extension(
                 box_depth_m=self.default_box_depth_m
             )
-
-            def _pub_fb(phase: str, progress: float) -> None:
-                with self._state_lock:
-                    self._active_phase = phase
-                    vac = self._vacuum_engaged
-                mp, _, lp, _, sp = self._get_joint_snapshot()
-                fb = PickBox.Feedback()
-                fb.phase = phase
-                fb.progress = float(progress)
-                fb.mast_position_rad = float(mp)
-                fb.lift_position_m = float(lp)
-                fb.slide_position_m = float(sp)
-                fb.vacuum_engaged = bool(vac)
-                goal_handle.publish_feedback(fb)
-
-            def _fail(msg: str) -> PickBox.Result:
-                self._set_vacuum(False)
-                with self._state_lock:
-                    self._active_phase = 'FAILED'
-                result.success = False
-                result.message = msg
-                if goal_handle.is_cancel_requested:
-                    goal_handle.canceled()
-                else:
-                    goal_handle.abort()
-                return result
 
             # 1. Align mast & lift to perceived box 3D target (RL-controlled DOFs)
             if not self._drive_mast_lift_with_policy(
@@ -660,7 +675,7 @@ class ManipulationSkillServer(Node):
             dropoff_lift = self._geom.lift_from_tcp_z(
                 dropoff_h + 0.5 * box_h + self.slab_release_clearance_m
             )
-            dropoff_slide = self._geom.clamp_slide(0.11)
+            dropoff_slide = self._geom.clamp_slide(self.dropoff_slide_m)
 
             def _pub_fb(phase: str, progress: float) -> None:
                 with self._state_lock:
@@ -688,10 +703,18 @@ class ManipulationSkillServer(Node):
                     goal_handle.abort()
                 return result
 
-            # 1. Rotate to rear slab & align lift
+            # 1. Rotate to rear slab above box top, then descend vertically to slab_pick_lift
+            transit_lift = self._geom.clamp_lift(
+                max(self.stow_lift_m, self._geom.lift_from_tcp_z(slab_h + box_h + 0.025))
+            )
             if not self._drive_mast_lift_with_policy(
-                slab_mast, slab_pick_lift, 0.0, 0.16, goal_handle, deadline,
-                lambda: _pub_fb('ROTATE_TO_SLAB', 0.16),
+                slab_mast, transit_lift, 0.0, 0.14, goal_handle, deadline,
+                lambda: _pub_fb('ROTATE_TO_SLAB', 0.14),
+            ):
+                return _fail('Failed during ROTATE_TO_SLAB')
+            if not self._drive_mast_lift_with_policy(
+                slab_mast, slab_pick_lift, 0.0, 0.22, goal_handle, deadline,
+                lambda: _pub_fb('ROTATE_TO_SLAB', 0.22),
             ):
                 return _fail('Failed during ROTATE_TO_SLAB')
 
@@ -705,6 +728,10 @@ class ManipulationSkillServer(Node):
             if not self._set_vacuum(True):
                 return _fail('Failed engaging vacuum on rear slab box')
             time.sleep(max(0.05, self.vacuum_dwell_sec))
+            with self._state_lock:
+                attached = self._box_attached
+            if self.require_vacuum_attachment and not attached:
+                return _fail('Vacuum engaged on rear slab but no box attachment confirmed')
             if not self._send_trajectory_sync(
                 slab_mast, slab_clear_lift, 0.0, self.slide_segment_sec,
                 goal_handle, deadline,
@@ -730,7 +757,7 @@ class ManipulationSkillServer(Node):
             _pub_fb('RELEASE_AT_DROPOFF', 0.88)
             if not self._set_vacuum(False):
                 return _fail('Failed during RELEASE_AT_DROPOFF')
-            time.sleep(0.25)
+            time.sleep(0.3)
 
             # 6. Retract & stow
             _pub_fb('STOW', 0.95)
