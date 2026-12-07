@@ -38,6 +38,7 @@ from launch.substitutions import (
     AndSubstitution,
     LaunchConfiguration,
     NotSubstitution,
+    PythonExpression,
 )
 from launch_ros.actions import LifecycleNode, Node, SetParameter
 from launch_ros.descriptions import ParameterFile, ParameterValue
@@ -54,9 +55,12 @@ def generate_launch_description():
     default_slam_params = os.path.join(nav_share, 'config', 'slam_params.yaml')
     default_nav2_params = os.path.join(nav_share, 'config', 'nav2_params.yaml')
     default_lattice = os.path.join(nav_share, 'config', 'manhattan_90deg_lattice.json')
-    default_nav_to_pose_bt = os.path.join(
-        nav_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml'
+    bt_filename = (
+        'navigate_90deg_dynamic_avoidance_jazzy.xml'
+        if os.environ.get('ROS_DISTRO', '').strip().lower() == 'jazzy'
+        else 'navigate_90deg_dynamic_avoidance.xml'
     )
+    default_nav_to_pose_bt = os.path.join(nav_share, 'behavior_trees', bt_filename)
     default_rviz = os.path.join(nav_share, 'rviz', 'nav2.rviz')
     default_yolo_model = os.path.join(
         perception_share, 'models', 'warehouse_yolo11n.onnx'
@@ -72,6 +76,7 @@ def generate_launch_description():
     params_file = LaunchConfiguration('params_file')
     log_level = LaunchConfiguration('log_level')
     auto_explore = LaunchConfiguration('auto_explore')
+    use_dynamic_tracker = LaunchConfiguration('use_dynamic_tracker')
     use_semantic_mapper = LaunchConfiguration('use_semantic_mapper')
     use_camera = LaunchConfiguration('use_camera')
     require_camera_for_racks = LaunchConfiguration('require_camera_for_racks')
@@ -105,6 +110,13 @@ def generate_launch_description():
             param_rewrites={
                 'autostart': autostart,
                 'global_costmap.global_costmap.ros__parameters.keepout_filter.enabled': 'false',
+                'global_costmap.global_costmap.ros__parameters.obstacle_layer.scan.topic': (
+                    PythonExpression([
+                        "'/scan_static' if '",
+                        use_dynamic_tracker,
+                        "'.strip().lower() == 'true' else '/scan'",
+                    ])
+                ),
                 'planner_server.ros__parameters.GridBased.lattice_filepath': default_lattice,
                 'bt_navigator.ros__parameters.default_nav_to_pose_bt_xml': (
                     default_nav_to_pose_bt
@@ -119,6 +131,12 @@ def generate_launch_description():
         'RCUTILS_LOGGING_BUFFERED_STREAM', '1'
     )
 
+    slam_scan_topic = PythonExpression([
+        "'/scan_static' if '",
+        use_dynamic_tracker,
+        "'.lower() == 'true' else '/scan'",
+    ])
+
     slam_toolbox_node = LifecycleNode(
         parameters=[
             slam_params,
@@ -132,6 +150,7 @@ def generate_launch_description():
         name='slam_toolbox',
         output='screen',
         namespace='',
+        remappings=[('/scan', slam_scan_topic)],
     )
 
     slam_configure_event = TimerAction(
@@ -266,6 +285,20 @@ def generate_launch_description():
         ],
     )
 
+    dynamic_tracker_node = Node(
+        package='grab_perception',
+        executable='dynamic_obstacle_tracker_node',
+        name='dynamic_obstacle_tracker',
+        output='screen',
+        parameters=[
+            {
+                'use_sim_time': use_sim_time,
+                'track_frame': 'odom',
+            }
+        ],
+        condition=IfCondition(use_dynamic_tracker),
+    )
+
     semantic_mapper_node = Node(
         package='grab_perception',
         executable='semantic_keepout_mapper_node',
@@ -306,8 +339,16 @@ def generate_launch_description():
         condition=IfCondition(auto_explore),
     )
 
+    rack_aligner_node = Node(
+        package='grab_navigation',
+        executable='rack_aligner_node',
+        name='rack_aligner',
+        output='screen',
+        parameters=[{'use_sim_time': use_sim_time}],
+    )
+
     lifecycle_manager_delayed = TimerAction(
-        period=5.0,
+        period=8.0,
         actions=[lifecycle_manager_navigation],
     )
 
@@ -357,6 +398,11 @@ def generate_launch_description():
             'auto_explore',
             default_value='false',
             description='Launch frontier_explorer_node for autonomous SLAM mapping.',
+        ),
+        DeclareLaunchArgument(
+            'use_dynamic_tracker',
+            default_value='true',
+            description='Launch 2D LiDAR dynamic obstacle tracker and /scan_static filter.',
         ),
         DeclareLaunchArgument(
             'use_semantic_mapper',
@@ -426,7 +472,9 @@ def generate_launch_description():
         velocity_smoother_node,
         collision_monitor_node,
         lifecycle_manager_delayed,
+        dynamic_tracker_node,
         semantic_mapper_node,
         frontier_explorer_node,
+        rack_aligner_node,
         rviz2_node,
     ])

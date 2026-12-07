@@ -26,7 +26,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable, TimerAction
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node, SetParameter
 from launch_ros.descriptions import ParameterFile
 from nav2_common.launch import RewrittenYaml
@@ -39,9 +39,12 @@ def generate_launch_description():
     default_keepout_mask = os.path.join(nav_share, 'maps', 'slam_generated_map_keepout.yaml')
     default_params = os.path.join(nav_share, 'config', 'nav2_params.yaml')
     default_lattice = os.path.join(nav_share, 'config', 'manhattan_90deg_lattice.json')
-    default_nav_to_pose_bt = os.path.join(
-        nav_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml'
+    bt_filename = (
+        'navigate_90deg_dynamic_avoidance_jazzy.xml'
+        if os.environ.get('ROS_DISTRO', '').strip().lower() == 'jazzy'
+        else 'navigate_90deg_dynamic_avoidance.xml'
     )
+    default_nav_to_pose_bt = os.path.join(nav_share, 'behavior_trees', bt_filename)
     default_rviz = os.path.join(nav_share, 'rviz', 'nav2.rviz')
 
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -49,6 +52,8 @@ def generate_launch_description():
     map_yaml_file = LaunchConfiguration('map')
     keepout_mask_yaml_file = LaunchConfiguration('keepout_mask')
     use_keepout = LaunchConfiguration('use_keepout')
+    use_dynamic_tracker = LaunchConfiguration('use_dynamic_tracker')
+    use_lidar_rack_detector = LaunchConfiguration('use_lidar_rack_detector')
     params_file = LaunchConfiguration('params_file')
     log_level = LaunchConfiguration('log_level')
     rviz = LaunchConfiguration('rviz')
@@ -88,6 +93,13 @@ def generate_launch_description():
                 'amcl.ros__parameters.initial_pose.yaw': initial_pose_yaw,
                 'global_costmap.global_costmap.ros__parameters.keepout_filter.enabled': (
                     use_keepout
+                ),
+                'global_costmap.global_costmap.ros__parameters.obstacle_layer.scan.topic': (
+                    PythonExpression([
+                        "'/scan_static' if '",
+                        use_dynamic_tracker,
+                        "'.strip().lower() == 'true' else '/scan'",
+                    ])
                 ),
                 'planner_server.ros__parameters.GridBased.lattice_filepath': default_lattice,
                 'bt_navigator.ros__parameters.default_nav_to_pose_bt_xml': (
@@ -287,6 +299,43 @@ def generate_launch_description():
         actions=[lifecycle_manager_navigation],
     )
 
+    dynamic_tracker_node = Node(
+        package='grab_perception',
+        executable='dynamic_obstacle_tracker_node',
+        name='dynamic_obstacle_tracker',
+        output='screen',
+        parameters=[
+            {
+                'use_sim_time': use_sim_time,
+                'track_frame': 'odom',
+            }
+        ],
+        condition=IfCondition(use_dynamic_tracker),
+    )
+
+    semantic_keepout_mapper_node = Node(
+        package='grab_perception',
+        executable='semantic_keepout_mapper_node',
+        name='semantic_keepout_mapper',
+        output='screen',
+        parameters=[
+            {
+                'use_sim_time': use_sim_time,
+                'use_camera': False,
+                'require_camera_for_racks': False,
+                'rack_width_m': 0.0,
+                'rack_length_m': 0.0,
+                'live_scan_posts': True,
+                'scan_topic': PythonExpression([
+                    "'/scan_static' if '",
+                    use_dynamic_tracker,
+                    "'.strip().lower() == 'true' else '/scan'",
+                ]),
+            }
+        ],
+        condition=IfCondition(use_lidar_rack_detector),
+    )
+
     rack_aligner_node = Node(
         package='grab_navigation',
         executable='rack_aligner_node',
@@ -331,6 +380,16 @@ def generate_launch_description():
             'use_keepout',
             default_value='true',
             description='Enable the Nav2 keepout filter for racks, pallets, and props.',
+        ),
+        DeclareLaunchArgument(
+            'use_dynamic_tracker',
+            default_value='true',
+            description='Launch 2D LiDAR dynamic obstacle tracker for Nav2 costmaps.',
+        ),
+        DeclareLaunchArgument(
+            'use_lidar_rack_detector',
+            default_value='true',
+            description='Launch camera-free 2D LiDAR rack detector and keepout mapper.',
         ),
         DeclareLaunchArgument(
             'params_file',
@@ -387,6 +446,8 @@ def generate_launch_description():
         velocity_smoother_node,
         collision_monitor_node,
         lifecycle_manager_navigation_delayed,
+        dynamic_tracker_node,
+        semantic_keepout_mapper_node,
         rack_aligner_node,
         rviz2_node,
     ])

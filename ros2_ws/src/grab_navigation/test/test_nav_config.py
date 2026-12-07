@@ -81,7 +81,7 @@ def test_slam_params_yaml() -> None:
     assert params['use_map_saver'] is True
     assert abs(params['resolution'] - 0.05) < 1e-6
     assert abs(params['min_laser_range'] - 0.25) < 1e-6
-    assert abs(params['max_laser_range'] - 12.0) < 1e-6
+    assert abs(params['max_laser_range'] - 6.0) < 1e-6
     assert abs(params['minimum_travel_distance'] - 0.15) < 1e-6
     assert abs(params['minimum_travel_heading'] - 0.15) < 1e-6
     assert abs(params['transform_publish_period'] - 0.02) < 1e-6
@@ -98,6 +98,7 @@ def test_nav2_params_yaml() -> None:
     assert amcl['base_frame_id'] == 'base_footprint'
     assert amcl['odom_frame_id'] == 'odom'
     assert amcl['global_frame_id'] == 'map'
+    assert abs(amcl['laser_max_range'] - 6.0) < 1e-6
     assert amcl['set_initial_pose'] is True
     assert amcl['initial_pose']['x'] == 0.0
     assert amcl['initial_pose']['y'] == 0.0
@@ -109,23 +110,37 @@ def test_nav2_params_yaml() -> None:
     assert data['bt_navigator']['ros__parameters']['robot_base_frame'] == 'base_footprint'
     assert data['behavior_server']['ros__parameters']['robot_base_frame'] == 'base_footprint'
     cm = data['collision_monitor']['ros__parameters']
+    assert cm['enabled'] is True
+    assert cm['cmd_vel_in_topic'] == 'cmd_vel_smoothed'
+    assert cm['cmd_vel_out_topic'] == 'cmd_vel'
     assert cm['base_frame_id'] == 'base_footprint'
     assert cm['scan']['enabled'] is True
+    assert 'scan' in cm['observation_sources']
+    assert 'semantic_obstacles' in cm['observation_sources']
+    assert cm['semantic_obstacles']['type'] == 'pointcloud'
+    assert cm['semantic_obstacles']['topic'] == '/semantic_obstacles'
+    assert cm['semantic_obstacles']['enabled'] is True
+    assert 'PolygonStop' in cm['polygons']
     assert 'PolygonSlow' in cm['polygons']
     assert 'FootprintApproach' in cm['polygons']
+    assert cm['PolygonStop']['action_type'] == 'limit'
+    assert abs(cm['PolygonStop']['linear_limit']) < 1e-6
+    assert cm['PolygonStop']['angular_limit'] > 0.0
     assert cm['PolygonSlow']['action_type'] == 'slowdown'
-    assert abs(cm['PolygonSlow']['slowdown_ratio'] - 0.45) < 1e-6
-    assert cm['PolygonSlow']['min_points'] == 4
+    assert abs(cm['PolygonSlow']['slowdown_ratio'] - 0.50) < 1e-6
+    assert cm['PolygonSlow']['min_points'] == 3
     assert cm['PolygonSlow']['visualize'] is True
-    assert cm['FootprintApproach']['min_points'] == 4
+    assert cm['FootprintApproach']['min_points'] == 3
     assert cm['FootprintApproach']['visualize'] is True
 
     bt_path = os.path.join(pkg_share, 'behavior_trees', 'navigate_90deg_dynamic_avoidance.xml')
     bt_root = ET.parse(bt_path).getroot()
     rate_ctrl = bt_root.find(".//RateController[@name='RateControllerComputePathToPose']")
     assert rate_ctrl is not None
-    assert abs(float(rate_ctrl.attrib['hz']) - 2.0) < 1e-6
-    assert rate_ctrl.find('.//ValidatePath') is not None
+    assert abs(float(rate_ctrl.attrib['hz']) - 1.0) < 1e-6
+    validate_path = rate_ctrl.find('.//ValidatePath')
+    assert validate_path is not None
+    assert validate_path.attrib.get('max_cost') == '254'
 
     stamped_servers = [
         'controller_server',
@@ -137,28 +152,27 @@ def test_nav2_params_yaml() -> None:
         assert data[server]['ros__parameters']['enable_stamped_cmd_vel'] is True
 
     cs = data['controller_server']['ros__parameters']
-    assert cs['PathHandler']['enforce_path_rotation'] is True
+    assert cs['PathHandler']['enforce_path_rotation'] is False
     assert cs['PathHandler']['inversion_yaw_tolerance'] >= 3.14
+    assert cs['PathHandler']['inversion_xy_tolerance'] <= 0.05
+    assert abs(cs['PathHandler']['prune_distance'] - 1.5) < 1e-6
+    follow_path = cs['FollowPath']
     assert (
-        cs['FollowPath']['plugin']
-        == 'nav2_rotation_shim_controller::RotationShimController'
-    )
-    assert cs['FollowPath']['rotate_to_heading_once'] is False
-    assert cs['FollowPath']['use_path_orientations'] is True
-    primary = cs['FollowPath']['primary_controller']
-    assert (
-        primary['plugin']
+        follow_path['plugin']
         == 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
     )
-    assert 'desired_linear_vel' not in primary
-    assert abs(primary['max_linear_vel'] - 0.35) < 1e-6
+    assert follow_path['desired_linear_vel'] == 0.35
+    assert follow_path['use_collision_detection'] is True
+    assert follow_path['use_rotate_to_heading'] is True
+    assert follow_path['allow_reversing'] is False
+    assert follow_path['use_cost_regulated_linear_velocity_scaling'] is True
 
     ps = data['planner_server']['ros__parameters']
     assert ps['GridBased']['plugin'] == 'nav2_smac_planner::SmacPlannerLattice'
     assert ps['GridBased']['allow_unknown'] is True
-    assert ps['GridBased']['smooth_path'] is False
+    assert ps['GridBased']['smooth_path'] is True
     assert ps['GridBased']['rotation_penalty'] >= 2.0
-    assert abs(ps['GridBased']['tolerance'] - 0.35) < 1e-6
+    assert abs(ps['GridBased']['tolerance'] - 0.10) < 1e-6
 
     lattice_path = os.path.join(pkg_share, 'config', 'manhattan_90deg_lattice.json')
     assert os.path.isfile(lattice_path)
@@ -185,12 +199,35 @@ def test_nav2_params_yaml() -> None:
     assert global_cm['footprint'] == EXPECTED_FOOTPRINT
     assert 'filters' not in local_cm or not local_cm.get('filters')
     assert global_cm['keepout_filter']['enabled'] is True
-    assert abs(local_cm['inflation_layer']['inflation_radius'] - 0.35) < 1e-6
+    assert local_cm['inflation_layer']['inflation_radius'] >= 0.45
     assert abs(global_cm['inflation_layer']['inflation_radius'] - 0.35) < 1e-6
     assert global_cm['rolling_window'] is False
     assert global_cm['track_unknown_space'] is True
-    assert abs(local_cm['obstacle_layer']['scan']['raytrace_max_range'] - 4.5) < 1e-6
-    assert abs(global_cm['obstacle_layer']['scan']['raytrace_max_range'] - 4.5) < 1e-6
+    assert local_cm['update_frequency'] >= 10.0
+    local_obs = local_cm['obstacle_layer']
+    global_obs = global_cm['obstacle_layer']
+    assert local_obs['footprint_clearing_enabled'] is True
+    assert global_obs['footprint_clearing_enabled'] is True
+    assert local_obs['scan']['inf_is_valid'] is True
+    assert global_obs['scan']['inf_is_valid'] is True
+    assert abs(local_obs['scan']['raytrace_max_range'] - 6.0) < 1e-6
+    assert abs(global_obs['scan']['raytrace_max_range'] - 6.0) < 1e-6
+    assert abs(local_obs['scan']['raytrace_min_range']) < 1e-6
+    assert abs(global_obs['scan']['raytrace_min_range']) < 1e-6
+    assert abs(local_obs['scan']['observation_persistence']) < 1e-6
+    assert abs(global_obs['scan']['observation_persistence']) < 1e-6
+    local_sources = local_obs['observation_sources'].split()
+    assert local_obs['scan']['topic'] == '/scan'
+    assert 'dynamic_obstacles' in local_sources
+    dyn = local_obs['dynamic_obstacles']
+    assert dyn['topic'] == '/dynamic_obstacles'
+    assert dyn['data_type'] == 'PointCloud2'
+    assert dyn['marking'] is True
+    assert dyn['clearing'] is False
+
+    global_sources = global_obs['observation_sources'].split()
+    assert global_obs['scan']['topic'] == '/scan_static'
+    assert 'dynamic_obstacles' not in global_sources
     assert global_cm['static_layer']['map_topic'] == '/map'
     assert global_cm['static_layer']['subscribe_to_updates'] is True
     assert global_cm['static_layer']['map_subscribe_transient_local'] is True
@@ -211,6 +248,8 @@ def test_slam_navigation_launch_contract() -> None:
     }
 
     assert 'async_slam_toolbox_node' in string_literals
+    assert 'dynamic_obstacle_tracker_node' in string_literals
+    assert 'use_dynamic_tracker' in string_literals
     assert 'frontier_explorer_node' in string_literals
     assert 'auto_explore' in string_literals
     assert 'lifecycle_manager_navigation' in string_literals
@@ -255,6 +294,14 @@ def test_warehouse_map_and_launch_files() -> None:
     assert 'Keepout Mask' in displays
     assert displays['Keepout Mask']['Topic']['Value'] == '/keepout_filter_mask'
     assert displays['Keepout Mask']['Topic']['Durability Policy'] == 'Transient Local'
+    assert 'Dynamic Obstacles' in displays
+    assert displays['Dynamic Obstacles']['Topic']['Value'] == '/dynamic_obstacles/markers'
+    assert 'Dynamic Obstacle Cloud' in displays
+    assert displays['Dynamic Obstacle Cloud']['Topic']['Value'] == '/dynamic_obstacles'
+    assert 'Collision Slowdown Zone' in displays
+    assert displays['Collision Slowdown Zone']['Topic']['Value'] == '/polygon_slowdown'
+    assert 'Collision Stop Zone' in displays
+    assert displays['Collision Stop Zone']['Topic']['Value'] == '/polygon_stop'
 
     for launch_name in ['mapping.launch.py', 'navigation.launch.py', 'slam_navigation.launch.py']:
         launch_path = os.path.join(pkg_share, 'launch', launch_name)
@@ -382,6 +429,7 @@ def test_navigation_launch_keepout_defaults() -> None:
                 if kw.arg == 'default_value' and isinstance(kw.value, ast.Constant):
                     defaults[node.args[0].value] = kw.value.value
     assert defaults['use_keepout'] == 'true'
+    assert defaults['use_lidar_rack_detector'] == 'true'
     assert defaults['initial_pose_x'] == '0.0'
     assert defaults['initial_pose_y'] == '0.0'
     assert defaults['initial_pose_yaw'] == '0.0'
@@ -395,6 +443,7 @@ def test_navigation_launch_keepout_defaults() -> None:
     assert 'keepout_filter_mask_server' in string_literals
     assert 'costmap_filter_info_server' in string_literals
     assert 'lifecycle_manager_costmap_filters' in string_literals
+    assert 'semantic_keepout_mapper_node' in string_literals
     assert 'rack_aligner_node' in string_literals
 
 
