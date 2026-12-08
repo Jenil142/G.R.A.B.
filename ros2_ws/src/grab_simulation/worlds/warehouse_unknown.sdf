@@ -1125,7 +1125,7 @@
 
     <model name="qr_box_B_003">
       <static>false</static>
-      <pose>4.73 0.51 0.41 0 0 0</pose>
+      <pose>4.47 0.51 0.41 0 0 3.1416</pose>
       <link name="link">
         <inertial>
           <mass>0.3</mass>
@@ -1170,7 +1170,7 @@
 
     <model name="qr_box_B_004">
       <static>false</static>
-      <pose>4.73 0.09 0.56 0 0 0</pose>
+      <pose>4.47 0.09 0.56 0 0 3.1416</pose>
       <link name="link">
         <inertial>
           <mass>0.3</mass>

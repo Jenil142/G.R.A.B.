@@ -415,6 +415,7 @@ class SemanticKeepoutMapperNode(Node):
         )
         self.scan_topic = str(self.declare_parameter('scan_topic', '/scan').value)
         self.live_scan_posts = bool(self.declare_parameter('live_scan_posts', True).value)
+        self.defer_rack_naming = bool(self.declare_parameter('defer_rack_naming', False).value)
         self.live_scan_hz = float(self.declare_parameter('live_scan_hz', 2.0).value)
         self.live_post_min_hits = int(self.declare_parameter('live_post_min_hits', 3).value)
         rack_width_m = float(self.declare_parameter('rack_width_m', 0.0).value)
@@ -641,7 +642,7 @@ class SemanticKeepoutMapperNode(Node):
         )
         self._last_occ = (occ, ox, oy)
         self.live_map_resolution = res
-        if not self._racks_finalized:
+        if not self._racks_finalized and not self.defer_rack_naming:
             self.grid.update_rack_geometry(
                 self.post_centroids,
                 min_hits=self.min_hits,

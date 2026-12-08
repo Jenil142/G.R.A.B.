@@ -20,7 +20,7 @@ racks:
   - 4.6
   - 0.3
   yaw: 1.5708
-  front_local_sign: -1.0
+  front_local_sign: 1.0
 - letter: C
   center:
   - -2.2
@@ -63,10 +63,10 @@ boxes:
   shelf_level: L1
   slot_index: 3
   world_pose:
-  - 4.73
+  - 4.47
   - 0.51
   - 0.41
-  - 0.0
+  - 3.1416
 - box_id: qr_box_B_004
   qr_payload: BOX-B-004
   texture_relpath: models/qr_unknown_textures/textures/qr_box_B_004.png
@@ -74,10 +74,10 @@ boxes:
   shelf_level: L2
   slot_index: 2
   world_pose:
-  - 4.73
+  - 4.47
   - 0.09
   - 0.56
-  - 0.0
+  - 3.1416
 - box_id: qr_box_C_006
   qr_payload: BOX-C-006
   texture_relpath: models/qr_unknown_textures/textures/qr_box_C_006.png

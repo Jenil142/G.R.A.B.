@@ -62,7 +62,7 @@ class UnknownRack:
 # Registry order is ascending (round(y, 1), round(x, 1)): S=A, E=B, NW=C, NE=D.
 RACKS = (
     UnknownRack('A', 0.5, -3.1, 0.0, +1.0),
-    UnknownRack('B', 4.6, 0.3, math.pi / 2.0, -1.0),
+    UnknownRack('B', 4.6, 0.3, math.pi / 2.0, +1.0),
     UnknownRack('C', -2.2, 3.1, 0.0, -1.0),
     UnknownRack('D', 1.9, 3.1, 0.0, -1.0),
 )

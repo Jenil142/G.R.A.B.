@@ -21,7 +21,12 @@
 """End-to-end unknown-warehouse mission launch: Gazebo + SLAM + explorer + coordinator."""
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    GroupAction,
+    IncludeLaunchDescription,
+    TimerAction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -56,39 +61,55 @@ def generate_launch_description():
     spawn_z = LaunchConfiguration('z')
     spawn_yaw = LaunchConfiguration('yaw')
 
-    sim_include = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution([sim_share, 'launch', 'sim.launch.py'])
-        ),
-        launch_arguments={
-            'robot_model': robot_model,
-            'world': world,
-            'headless': headless,
-            'rviz': 'false',
-            'enable_imu': 'false',
-            'dynamic_obstacles': 'false',
-            'x': spawn_x,
-            'y': spawn_y,
-            'z': spawn_z,
-            'yaw': spawn_yaw,
-        }.items(),
+    sim_include = GroupAction(
+        scoped=True,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution([sim_share, 'launch', 'sim.launch.py'])
+                ),
+                launch_arguments={
+                    'robot_model': robot_model,
+                    'world': world,
+                    'headless': headless,
+                    'rviz': 'false',
+                    'enable_imu': 'false',
+                    'dynamic_obstacles': 'false',
+                    'x': spawn_x,
+                    'y': spawn_y,
+                    'z': spawn_z,
+                    'yaw': spawn_yaw,
+                }.items(),
+            )
+        ],
     )
 
-    slam_nav_include = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution([nav_share, 'launch', 'slam_navigation.launch.py'])
-        ),
-        launch_arguments={
-            'use_sim_time': 'true',
-            'rviz': rviz,
-            'auto_explore': auto_explore,
-            'use_dynamic_tracker': 'true',
-            'use_semantic_mapper': 'true',
-            'live_scan_posts': 'false',
-            'use_camera': use_semantic_camera,
-            'save_map_path': save_map_path,
-            'max_exploration_sec': max_exploration_sec,
-        }.items(),
+    slam_nav_include = TimerAction(
+        period=8.0,
+        actions=[
+            GroupAction(
+                scoped=True,
+                actions=[
+                    IncludeLaunchDescription(
+                        PythonLaunchDescriptionSource(
+                            PathJoinSubstitution([nav_share, 'launch', 'slam_navigation.launch.py'])
+                        ),
+                        launch_arguments={
+                            'use_sim_time': 'true',
+                            'rviz': rviz,
+                            'auto_explore': auto_explore,
+                            'use_dynamic_tracker': 'true',
+                            'use_semantic_mapper': 'true',
+                            'live_scan_posts': 'false',
+                            'defer_rack_naming': 'true',
+                            'use_camera': use_semantic_camera,
+                            'save_map_path': save_map_path,
+                            'max_exploration_sec': max_exploration_sec,
+                        }.items(),
+                    )
+                ],
+            )
+        ],
     )
 
     qr_decoder_node = Node(
