@@ -354,6 +354,12 @@ def generate_launch_description():
         actions=[lifecycle_manager_navigation],
     )
 
+    frontier_explorer_delayed = TimerAction(
+        period=14.0,
+        actions=[frontier_explorer_node],
+        condition=IfCondition(auto_explore),
+    )
+
     rviz2_node = Node(
         package='rviz2',
         executable='rviz2',
@@ -481,7 +487,7 @@ def generate_launch_description():
         lifecycle_manager_delayed,
         dynamic_tracker_node,
         semantic_mapper_node,
-        frontier_explorer_node,
+        frontier_explorer_delayed,
         rack_aligner_node,
         rviz2_node,
     ])
