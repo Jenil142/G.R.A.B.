@@ -18,8 +18,9 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-"""Tests for grab_usd_description exported URDF/Xacro, meshes, and Gazebo SDF conversion."""
+"""Tests for grab_usd_description 92 cm URDF/Xacro, inertials, and Gazebo SDF conversion."""
 
+import math
 import os
 import subprocess
 import tempfile
@@ -27,6 +28,71 @@ import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 import pytest
+
+
+def _jacobi_eigenvalues(
+    ixx: float,
+    ixy: float,
+    ixz: float,
+    iyy: float,
+    iyz: float,
+    izz: float,
+) -> list[float]:
+    """Compute sorted eigenvalues of a 3x3 symmetric inertia matrix."""
+    a = [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]]
+    for _ in range(50):
+        p, q = 0, 1
+        max_val = abs(a[0][1])
+        for i, j in ((0, 2), (1, 2)):
+            if abs(a[i][j]) > max_val:
+                max_val = abs(a[i][j])
+                p, q = i, j
+        if max_val < 1e-15:
+            break
+        diff = a[q][q] - a[p][p]
+        if abs(a[p][q]) < abs(diff) * 1e-18:
+            t = a[p][q] / diff
+        else:
+            phi = diff / (2.0 * a[p][q])
+            t = 1.0 / (abs(phi) + math.sqrt(phi * phi + 1.0))
+            if phi < 0.0:
+                t = -t
+        c = 1.0 / math.sqrt(1.0 + t * t)
+        s = t * c
+        tau = s / (1.0 + c)
+        h = t * a[p][q]
+        a[p][p] -= h
+        a[q][q] += h
+        a[p][q] = 0.0
+        a[q][p] = 0.0
+        for r in range(3):
+            if r != p and r != q:
+                arp = a[r][p]
+                arq = a[r][q]
+                a[r][p] = a[p][r] = arp - s * (arq + tau * arp)
+                a[r][q] = a[q][r] = arq + s * (arp - tau * arq)
+    return sorted([a[0][0], a[1][1], a[2][2]])
+
+
+def test_standalone_urdf_isaac_lab_ready() -> None:
+    """Verify standalone grab_usd_robot.urdf has zero package:// refs and passes check_urdf."""
+    pkg_share = get_package_share_directory('grab_usd_description')
+    urdf_path = os.path.join(pkg_share, 'urdf', 'grab_usd_robot.urdf')
+    assert os.path.isfile(urdf_path)
+    with open(urdf_path, 'r', encoding='utf-8') as f:
+        urdf_text = f.read()
+
+    assert 'package://' not in urdf_text
+    assert '<gazebo' not in urdf_text
+    assert '<ros2_control' not in urdf_text
+
+    res_urdf = subprocess.run(
+        ['check_urdf', urdf_path],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_urdf.returncode == 0, f'check_urdf failed on standalone URDF:\n{res_urdf.stderr}'
 
 
 def _expand_xacro(
@@ -114,9 +180,8 @@ def test_xacro_check_urdf_and_gz_sdf(
         os.unlink(tmp_path)
 
 
-def test_exported_kinematics_meshes_and_mass() -> None:
-    """Verify exported OBJ/MTL files, wheel separation, joint limits, and mass."""
-    pkg_share = get_package_share_directory('grab_usd_description')
+def test_exported_kinematics_inertials_and_92cm_rack() -> None:
+    """Verify 92 cm mast/rack geometry, 4 bays, joint limits, mass, and inertia tensors."""
     urdf_xml = _expand_xacro(use_sim='true', controllers_file='/tmp/dummy.yaml')
     root = ET.fromstring(urdf_xml)
 
@@ -139,13 +204,43 @@ def test_exported_kinematics_meshes_and_mass() -> None:
     ]
     for lname in expected_rigid_links:
         assert lname in links
-        assert os.path.isfile(os.path.join(pkg_share, 'meshes', f'{lname}.obj'))
-        assert os.path.isfile(os.path.join(pkg_share, 'meshes', f'{lname}.mtl'))
+        inert = links[lname].find('inertial')
+        assert inert is not None
+        mass = float(inert.find('mass').attrib['value'])
+        assert mass > 0.0
+        i_el = inert.find('inertia')
+        eigs = _jacobi_eigenvalues(
+            float(i_el.attrib['ixx']),
+            float(i_el.attrib['ixy']),
+            float(i_el.attrib['ixz']),
+            float(i_el.attrib['iyy']),
+            float(i_el.attrib['iyz']),
+            float(i_el.attrib['izz']),
+        )
+        assert eigs[0] > 0.0, f'{lname} inertia not positive-definite: {eigs}'
+        assert eigs[0] + eigs[1] >= eigs[2] - 1e-9, (
+            f'{lname} inertia violates triangle inequality: {eigs}'
+        )
+
+    # Verify 92 cm rear-rack pillar collisions and 92 cm mast column collision
+    base_cyl_lengths = [
+        float(cyl.attrib['length'])
+        for cyl in links['base_link'].findall('./collision/geometry/cylinder')
+    ]
+    assert len(base_cyl_lengths) == 4
+    for length in base_cyl_lengths:
+        assert length == pytest.approx(0.92, abs=1e-5)
+
+    mast_box_sizes = [
+        [float(v) for v in box.attrib['size'].split()]
+        for box in links['mast_rotator_link'].findall('./collision/geometry/box')
+    ]
+    assert any(abs(sz[2] - 0.92) < 1e-5 for sz in mast_box_sizes)
 
     total_mass = sum(
         float(m.attrib['value']) for m in root.findall('.//link/inertial/mass')
     )
-    assert total_mass == pytest.approx(11.8867, abs=1e-3)
+    assert total_mass == pytest.approx(13.6736, abs=1e-3)
 
     joints = {el.attrib['name']: el for el in root.findall('joint')}
     y_l = float(joints['left_wheel_joint'].find('origin').attrib['xyz'].split()[1])
@@ -154,7 +249,7 @@ def test_exported_kinematics_meshes_and_mass() -> None:
 
     lift_lim = joints['lift_joint'].find('limit')
     assert float(lift_lim.attrib['lower']) == pytest.approx(-0.171874, abs=1e-4)
-    assert float(lift_lim.attrib['upper']) == pytest.approx(0.139426, abs=1e-4)
+    assert float(lift_lim.attrib['upper']) == pytest.approx(0.597426, abs=1e-4)
 
     suc_lim = joints['suction_slide_joint'].find('limit')
     assert float(suc_lim.attrib['lower']) == pytest.approx(0.0, abs=1e-6)
@@ -174,5 +269,7 @@ def test_exported_kinematics_meshes_and_mass() -> None:
         'suction_tcp_frame',
         'rear_rack_bay_1_frame',
         'rear_rack_bay_2_frame',
+        'rear_rack_bay_3_frame',
+        'rear_rack_bay_4_frame',
     ):
         assert frame_name in links

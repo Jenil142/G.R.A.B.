@@ -46,7 +46,7 @@ class ManipulatorGeometry:
     mast_min_rad: float = -math.pi
     mast_max_rad: float = math.pi
     lift_min_m: float = -0.171874
-    lift_max_m: float = 0.139426
+    lift_max_m: float = 0.597426
     slide_min_m: float = 0.0
     slide_max_m: float = 0.165
     camera_x_offset_m: float = 0.041

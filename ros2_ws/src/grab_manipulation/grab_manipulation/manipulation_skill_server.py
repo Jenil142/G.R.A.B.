@@ -153,7 +153,7 @@ class ManipulationSkillServer(Node):
                 self.declare_parameter('lift_min_m', -0.171874).value
             ),
             lift_max_m=float(
-                self.declare_parameter('lift_max_m', 0.139426).value
+                self.declare_parameter('lift_max_m', 0.597426).value
             ),
             slide_min_m=float(self.declare_parameter('slide_min_m', 0.0).value),
             slide_max_m=float(self.declare_parameter('slide_max_m', 0.165).value),

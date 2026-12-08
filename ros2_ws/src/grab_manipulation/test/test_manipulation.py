@@ -86,6 +86,18 @@ def test_geometry_l1_l2_and_rear_slab_33_31cm() -> None:
     assert 0.05 <= slab_slide <= geom.slide_max_m
 
 
+def test_geometry_92cm_bay_3_and_bay_4_reachable() -> None:
+    """Verify Bay 3 (0.714 m) and Bay 4 (0.9036 m) rear-rack heights are reachable."""
+    geom = ManipulatorGeometry()
+    assert geom.lift_max_m == pytest.approx(0.597426, abs=1e-6)
+
+    for bay_floor_z in (0.3348, 0.5244, 0.7140, 0.9036):
+        box_center_z = geom.slab_box_center_z(slab_height_m=bay_floor_z, box_height_m=0.12)
+        lift_cmd = geom.lift_from_tcp_z(box_center_z)
+        assert geom.lift_min_m <= lift_cmd <= geom.lift_max_m
+        assert geom.tcp_z_from_lift(lift_cmd) == pytest.approx(box_center_z, abs=1e-4)
+
+
 def test_camera_optical_to_base_footprint() -> None:
     """Verify analytical camera_optical_frame -> base_footprint projection."""
     geom = ManipulatorGeometry()
