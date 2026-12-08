@@ -281,7 +281,7 @@ def generate_launch_description():
                 'autostart': autostart,
                 'node_names': navigation_lifecycle_nodes,
                 'attempt_respawn_reconnection': True,
-                'bond_timeout': 10.0,
+                'bond_timeout': 45.0,
             },
         ],
     )
