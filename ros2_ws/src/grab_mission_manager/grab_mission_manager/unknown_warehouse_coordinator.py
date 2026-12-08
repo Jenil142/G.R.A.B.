@@ -166,6 +166,7 @@ class UnknownWarehouseCoordinatorNode(Node):
         self._qr_candidates: dict[str, tuple[dict, float]] = {}
         self._box_attached = False
         self._matched_record: ScannedQrRecord | None = None
+        self._slam_paused = False
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
 
@@ -780,27 +781,9 @@ class UnknownWarehouseCoordinatorNode(Node):
                 self.get_logger().warning('/grab/finalize_rack_table timed out (30s)')
             time.sleep(0.6)
 
-        # Freeze SLAM pose graph after exploration so close-range rack docking
-        # cannot corrupt map->odom or resize the finalized map.
-        if (
-            self.slam_pause_client is not None
-            and SlamPause is not None
-            and self.slam_pause_client.wait_for_service(timeout_sec=3.0)
-        ):
-            pause_ev = threading.Event()
-            pause_holder: dict[str, object] = {}
-            pause_fut = self.slam_pause_client.call_async(SlamPause.Request())
-            pause_fut.add_done_callback(
-                lambda f: (pause_holder.setdefault('fut', f), pause_ev.set())
-            )
-            if pause_ev.wait(timeout=5.0):
-                try:
-                    p_resp = pause_holder['fut'].result()
-                    self.get_logger().info(
-                        f'/slam_toolbox/pause_new_measurements -> status={p_resp.status}'
-                    )
-                except Exception as exc:
-                    self.get_logger().warning(f'SLAM pause failed: {exc}')
+        # Keep SLAM active during open-aisle navigation so wheel-slip is corrected;
+        # close-range docking pauses SLAM temporarily around PickBox/PlaceBox.
+        self._set_slam_paused(False)
 
         wait_deadline = time.monotonic() + 8.0
         while not self._sm.rack_table and time.monotonic() < wait_deadline:
@@ -961,7 +944,38 @@ class UnknownWarehouseCoordinatorNode(Node):
             ),
         )
 
+    def _set_slam_paused(self, desired_paused: bool) -> None:
+        """Toggle /slam_toolbox/pause_new_measurements only when state differs."""
+        if (
+            self.slam_pause_client is None
+            or SlamPause is None
+            or self._slam_paused == bool(desired_paused)
+        ):
+            return
+        if not self.slam_pause_client.wait_for_service(timeout_sec=2.0):
+            return
+        ev = threading.Event()
+        holder: dict[str, object] = {}
+        fut = self.slam_pause_client.call_async(SlamPause.Request())
+        fut.add_done_callback(lambda f: (holder.setdefault('fut', f), ev.set()))
+        if ev.wait(timeout=4.0):
+            try:
+                resp = holder['fut'].result()
+                self._slam_paused = bool(resp.status)
+                self.get_logger().info(
+                    f'/slam_toolbox/pause_new_measurements -> status={self._slam_paused}'
+                )
+            except Exception as exc:
+                self.get_logger().warning(f'SLAM pause toggle failed: {exc}')
+
     def _align_and_pick_worker(self, epoch: int) -> None:
+        self._set_slam_paused(True)
+        try:
+            self._align_and_pick_body(epoch)
+        finally:
+            self._set_slam_paused(False)
+
+    def _align_and_pick_body(self, epoch: int) -> None:
         verified_qr = self._sm.verified_qr or ''
         rack = self._sm.active_rack_entry
         rack_name = rack.name if rack else ''
@@ -1173,6 +1187,13 @@ class UnknownWarehouseCoordinatorNode(Node):
         )
 
     def _place_and_verify_worker(self, epoch: int) -> None:
+        self._set_slam_paused(True)
+        try:
+            self._place_and_verify_body(epoch)
+        finally:
+            self._set_slam_paused(False)
+
+    def _place_and_verify_body(self, epoch: int) -> None:
         dest = self._sm.dest_rack_entry
         if dest is None or dest.primary_approach is None:
             self._post_worker_result(
