@@ -92,7 +92,9 @@ def generate_launch_description():
                 actions=[
                     IncludeLaunchDescription(
                         PythonLaunchDescriptionSource(
-                            PathJoinSubstitution([nav_share, 'launch', 'slam_navigation.launch.py'])
+                            PathJoinSubstitution([
+                                nav_share, 'launch', 'slam_navigation.launch.py'
+                            ])
                         ),
                         launch_arguments={
                             'use_sim_time': 'true',

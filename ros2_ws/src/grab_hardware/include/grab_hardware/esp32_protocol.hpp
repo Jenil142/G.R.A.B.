@@ -32,7 +32,9 @@ constexpr int kDefaultMaxWheelRpm = 100;
 int rad_per_sec_to_rpm(double rad_per_sec, int max_rpm = kDefaultMaxWheelRpm);
 double rpm_to_rad_per_sec(int rpm);
 int rad_to_deg_int(double rad);
+double deg_to_rad(int deg);
 int meters_to_mm_int(double m);
+double mm_to_meters(int mm);
 
 std::string format_set_left_rpm(int rpm);
 std::string format_set_right_rpm(int rpm);
@@ -44,6 +46,12 @@ std::string format_set_slide_mm(int mm);
 std::string format_set_vacuum(bool enable);
 
 bool parse_encoder_line(std::string_view line, int & left_rpm, int & right_rpm);
+bool parse_manipulator_line(
+  std::string_view line,
+  int & mast_deg,
+  int & lift_mm,
+  int & slide_mm,
+  bool & vacuum_on);
 
 }  // namespace grab_hardware
 

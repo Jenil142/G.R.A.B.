@@ -25,6 +25,9 @@ public:
     int16_t getMastTargetDeg() const { return _mast.targetUnit; }
     int16_t getLiftTargetMm() const { return _lift.targetUnit; }
     int16_t getSlideTargetMm() const { return _slideTargetMm; }
+    int16_t getMastCurrentDeg() const;
+    int16_t getLiftCurrentMm() const;
+    int16_t getSlideCurrentMm() const { return _slideTargetMm; }
     bool isVacuumOn() const { return _vacuumOn; }
 
 private:
@@ -48,6 +51,7 @@ private:
     static void _setAxisTarget(StepperAxis& axis, int16_t unitVal);
     static void _updateAxis(StepperAxis& axis, uint32_t nowUs);
     static void _stopAxis(StepperAxis& axis);
+    static int16_t _stepsToUnit(const StepperAxis& axis);
     static void _writeServoUs(uint8_t pin, uint8_t channel, uint32_t pulseUs);
 
     StepperAxis _mast;

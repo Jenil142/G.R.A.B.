@@ -13,6 +13,8 @@ find_package(hardware_interface REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 
 function(grab_hw_check_compile var_name cpp_body)
   set(probe_dir "${CMAKE_CURRENT_BINARY_DIR}/cmake_probes/${var_name}")
@@ -99,6 +101,8 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   pluginlib::pluginlib
   rclcpp::rclcpp
   rclcpp_lifecycle::rclcpp_lifecycle
+  ${std_msgs_TARGETS}
+  ${std_srvs_TARGETS}
 )
 
 pluginlib_export_plugin_description_file(hardware_interface grab_hardware_plugins.xml)
@@ -136,6 +140,8 @@ ament_export_dependencies(
   pluginlib
   rclcpp
   rclcpp_lifecycle
+  std_msgs
+  std_srvs
 )
 
 ament_package()

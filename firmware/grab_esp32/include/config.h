@@ -60,8 +60,8 @@ constexpr float DRIVE_PID_KD = 0.02f;
 constexpr uint8_t PIN_MAST_STEP = 25;
 constexpr uint8_t PIN_MAST_DIR = 26;
 constexpr float MAST_STEPS_PER_DEG = 8.8889f;  // 1600 microsteps/rev * 2:1 reduction / 360 deg
-constexpr int16_t MAST_MIN_DEG = 0;
-constexpr int16_t MAST_MAX_DEG = 32767;  // Continuous unidirectional 360-deg forward rotation
+constexpr int16_t MAST_MIN_DEG = -360;
+constexpr int16_t MAST_MAX_DEG = 32767;  // Signed negative sweep/alignment + continuous forward rotation
 constexpr uint32_t MAST_STEP_INTERVAL_US = 1000U;
 
 // ---- Lift Stepper (TB6600) ----
@@ -69,7 +69,7 @@ constexpr uint8_t PIN_LIFT_STEP = 27;
 constexpr uint8_t PIN_LIFT_DIR = 14;
 constexpr float LIFT_STEPS_PER_MM = 200.0f;    // T8 8mm leadscrew, 1600 microsteps/rev
 constexpr int16_t LIFT_MIN_MM = -172;
-constexpr int16_t LIFT_MAX_MM = 140;
+constexpr int16_t LIFT_MAX_MM = 597;
 constexpr uint32_t LIFT_STEP_INTERVAL_US = 250U;
 
 constexpr uint32_t STEP_PULSE_WIDTH_US = 10U;  // TB6600 requires >= 2.2 us pulse width

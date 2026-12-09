@@ -40,6 +40,8 @@
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "lifecycle_msgs/msg/state.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/bool.hpp"
+#include "std_srvs/srv/set_bool.hpp"
 
 #if defined(GRAB_HW_USE_INTERFACE_PARAMS) && GRAB_HW_USE_INTERFACE_PARAMS
 #include "hardware_interface/types/hardware_component_params.hpp"
@@ -198,6 +200,59 @@ TEST(Esp32ProtocolTest, RadPerSecAndRpmConversions)
   EXPECT_EQ(grab_hardware::meters_to_mm_int(-0.002), -2);
   EXPECT_EQ(grab_hardware::meters_to_mm_int(std::numeric_limits<double>::quiet_NaN()), 0);
   EXPECT_EQ(grab_hardware::meters_to_mm_int(std::numeric_limits<double>::infinity()), 0);
+  EXPECT_NEAR(grab_hardware::deg_to_rad(-90), -kPi / 2.0, 1e-9);
+  EXPECT_NEAR(grab_hardware::mm_to_meters(597), 0.597, 1e-9);
+}
+
+TEST(Esp32ProtocolTest, ParseValidManipulatorLines)
+{
+  int mast = 999;
+  int lift = 999;
+  int slide = 999;
+  bool vac = true;
+
+  EXPECT_TRUE(
+    grab_hardware::parse_manipulator_line(
+      "[Manip] M:-27 L:250 S:90 V:1\n", mast, lift, slide, vac));
+  EXPECT_EQ(mast, -27);
+  EXPECT_EQ(lift, 250);
+  EXPECT_EQ(slide, 90);
+  EXPECT_TRUE(vac);
+
+  EXPECT_TRUE(
+    grab_hardware::parse_manipulator_line(
+      "  [Manip]  M: 0 L: -172 S: 0 V: 0 \r\n", mast, lift, slide, vac));
+  EXPECT_EQ(mast, 0);
+  EXPECT_EQ(lift, -172);
+  EXPECT_EQ(slide, 0);
+  EXPECT_FALSE(vac);
+}
+
+TEST(Esp32ProtocolTest, RejectInvalidManipulatorLines)
+{
+  int mast = 11;
+  int lift = 22;
+  int slide = 33;
+  bool vac = true;
+
+  const std::vector<std::string> bad_lines = {
+    "",
+    "[Encoder] L:0 RPM  R:0 RPM",
+    "[Manip] M:0 L:0 S:0",
+    "[Manip] M:0 L:0 S:0 V:2",
+    "[Manip] M:0 L:0 S:0 V:-1",
+    "[Manip] M:abc L:0 S:0 V:0",
+    "[Manip] M:0 L:0 S:0 V:1 extra",
+  };
+
+  for (const auto & line : bad_lines) {
+    EXPECT_FALSE(
+      grab_hardware::parse_manipulator_line(line, mast, lift, slide, vac)) << "Line: " << line;
+    EXPECT_EQ(mast, 11);
+    EXPECT_EQ(lift, 22);
+    EXPECT_EQ(slide, 33);
+    EXPECT_TRUE(vac);
+  }
 }
 
 TEST(Esp32ProtocolTest, ParseValidEncoderLines)
@@ -313,9 +368,18 @@ TEST(GrabSystemHardwareTest, MockModeLifecycleAndIntegration)
   EXPECT_NEAR(
     state_map["mast_rotation_joint/position"]->get_optional().value_or(0.0), 0.75, 1e-9);
   EXPECT_NEAR(
-    state_map["lift_joint/position"]->get_optional().value_or(0.0), 0.18, 1e-9);
+    state_map["lift_joint/position"]->get_optional().value_or(0.0), 0.075, 1e-9);
+  EXPECT_NEAR(
+    state_map["lift_joint/velocity"]->get_optional().value_or(0.0), 0.15, 1e-9);
   EXPECT_NEAR(
     state_map["suction_slide_joint/position"]->get_optional().value_or(0.0), 0.09, 1e-9);
+
+  for (int i = 0; i < 10; ++i) {
+    ASSERT_EQ(component.write(now, dt), hardware_interface::return_type::OK);
+    ASSERT_EQ(component.read(now, dt), hardware_interface::return_type::OK);
+  }
+  EXPECT_NEAR(
+    state_map["lift_joint/position"]->get_optional().value_or(0.0), 0.18, 1e-9);
 
   ASSERT_EQ(
     component.deactivate().id(),
@@ -427,6 +491,127 @@ TEST(GrabSystemHardwareTest, SerialModeClamps100RpmAndSendsManipulatorOnChange)
   ASSERT_EQ(component.deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   const std::string stop_tx = read_master();
   EXPECT_NE(stop_tx.find("STOP\n"), std::string::npos);
+  ASSERT_EQ(component.cleanup().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
+  ::close(master_fd);
+}
+
+TEST(GrabSystemHardwareTest, SerialModeManipTelemetryVacuumBridgeAndEncoderTimeout)
+{
+  const int master_fd = ::posix_openpt(O_RDWR | O_NOCTTY);
+  ASSERT_GE(master_fd, 0);
+  ASSERT_EQ(::grantpt(master_fd), 0);
+  ASSERT_EQ(::unlockpt(master_fd), 0);
+  char slave_name[128]{};
+  ASSERT_EQ(::ptsname_r(master_fd, slave_name, sizeof(slave_name)), 0);
+  ASSERT_EQ(::fcntl(master_fd, F_SETFL, O_NONBLOCK), 0);
+
+  auto read_master = [master_fd]() {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::string out;
+      char buf[256];
+      while (true) {
+        const ssize_t n = ::read(master_fd, buf, sizeof(buf));
+        if (n > 0) {
+          out.append(buf, static_cast<std::size_t>(n));
+        } else {
+          break;
+        }
+      }
+      return out;
+    };
+
+  auto infos = hardware_interface::parse_control_resources_from_urdf(kMockRobotUrdf);
+  ASSERT_EQ(infos.size(), 1U);
+  infos[0].hardware_parameters["use_mock_hardware"] = "false";
+  infos[0].hardware_parameters["serial_port"] = slave_name;
+  infos[0].hardware_parameters["encoder_timeout_sec"] = "0.10";
+
+  hardware_interface::HardwareComponentParams params;
+  params.hardware_info = infos[0];
+  params.clock = std::make_shared<rclcpp::Clock>(RCL_STEADY_TIME);
+  params.logger = rclcpp::get_logger("grab_hardware_telemetry_test");
+
+  hardware_interface::HardwareComponent component(
+    std::make_unique<grab_hardware::GrabSystemHardware>());
+  ASSERT_EQ(
+    component.initialize(params).id(),
+    lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
+
+  auto state_ifaces = component.export_state_interfaces();
+  auto cmd_ifaces = component.export_command_interfaces();
+  std::unordered_map<std::string, hardware_interface::StateInterface::ConstSharedPtr> state_map;
+  for (const auto & iface : state_ifaces) {
+    state_map[iface->get_name()] = iface;
+  }
+  std::unordered_map<std::string, hardware_interface::CommandInterface::SharedPtr> cmd_map;
+  for (const auto & iface : cmd_ifaces) {
+    cmd_map[iface->get_name()] = iface;
+  }
+
+  ASSERT_EQ(component.configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(component.activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+  (void)read_master();
+
+  // Command non-zero manipulator targets, verify read() does NOT blindly echo them.
+  ASSERT_TRUE(cmd_map["mast_rotation_joint/position"]->set_value(1.5, true));
+  ASSERT_TRUE(cmd_map["lift_joint/position"]->set_value(0.25, true));
+  const rclcpp::Time now(0, 0, RCL_STEADY_TIME);
+  const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.05);
+  ASSERT_EQ(component.read(now, dt), hardware_interface::return_type::OK);
+  EXPECT_NEAR(
+    state_map["mast_rotation_joint/position"]->get_optional().value_or(99.0), 0.0, 1e-9);
+  EXPECT_NEAR(
+    state_map["lift_joint/position"]->get_optional().value_or(99.0), 0.0, 1e-9);
+
+  // Feed [Encoder] and [Manip] telemetry from simulated ESP32.
+  const std::string rx_lines =
+    "[Encoder] L:60 RPM  R:-30 RPM\n"
+    "[Manip] M:-27 L:250 S:90 V:1\n";
+  ASSERT_EQ(::write(master_fd, rx_lines.data(), rx_lines.size()),
+    static_cast<ssize_t>(rx_lines.size()));
+  std::this_thread::sleep_for(std::chrono::milliseconds(15));
+  ASSERT_EQ(component.read(now, dt), hardware_interface::return_type::OK);
+
+  EXPECT_NEAR(
+    state_map["left_wheel_joint/velocity"]->get_optional().value_or(0.0),
+    grab_hardware::rpm_to_rad_per_sec(60), 1e-6);
+  EXPECT_NEAR(
+    state_map["right_wheel_joint/velocity"]->get_optional().value_or(0.0),
+    grab_hardware::rpm_to_rad_per_sec(-30), 1e-6);
+  EXPECT_NEAR(
+    state_map["mast_rotation_joint/position"]->get_optional().value_or(0.0),
+    grab_hardware::deg_to_rad(-27), 1e-6);
+  EXPECT_NEAR(
+    state_map["lift_joint/position"]->get_optional().value_or(0.0), 0.250, 1e-6);
+  EXPECT_NEAR(
+    state_map["suction_slide_joint/position"]->get_optional().value_or(0.0), 0.090, 1e-6);
+
+  // Test /grab/vacuum/set service queues VAC 1 and write() flushes it over serial.
+  auto client_node = std::make_shared<rclcpp::Node>("test_vacuum_client");
+  auto client = client_node->create_client<std_srvs::srv::SetBool>("/grab/vacuum/set");
+  ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(2)));
+  auto req = std::make_shared<std_srvs::srv::SetBool::Request>();
+  req->data = true;
+  auto future = client->async_send_request(req);
+  ASSERT_EQ(
+    rclcpp::spin_until_future_complete(client_node, future, std::chrono::seconds(2)),
+    rclcpp::FutureReturnCode::SUCCESS);
+  EXPECT_TRUE(future.get()->success);
+
+  ASSERT_EQ(component.write(now, dt), hardware_interface::return_type::OK);
+  const std::string vac_tx = read_master();
+  EXPECT_NE(vac_tx.find("VAC 1\n"), std::string::npos);
+
+  // Wait past encoder_timeout_sec (0.10 s) with no encoder lines -> wheel velocities zeroed.
+  std::this_thread::sleep_for(std::chrono::milliseconds(130));
+  ASSERT_EQ(component.read(now, dt), hardware_interface::return_type::OK);
+  EXPECT_NEAR(
+    state_map["left_wheel_joint/velocity"]->get_optional().value_or(99.0), 0.0, 1e-9);
+  EXPECT_NEAR(
+    state_map["right_wheel_joint/velocity"]->get_optional().value_or(99.0), 0.0, 1e-9);
+
+  ASSERT_EQ(component.deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(component.cleanup().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
   ::close(master_fd);
 }
 #else
@@ -477,8 +662,13 @@ TEST(GrabSystemHardwareTest, MockModeLifecycleAndIntegration)
   EXPECT_NEAR(state_map["left_wheel_joint/position"]->get_value(), 1.25, 1e-9);
   EXPECT_NEAR(state_map["right_wheel_joint/position"]->get_value(), -0.75, 1e-9);
   EXPECT_NEAR(state_map["mast_rotation_joint/position"]->get_value(), 0.75, 1e-9);
-  EXPECT_NEAR(state_map["lift_joint/position"]->get_value(), 0.18, 1e-9);
+  EXPECT_NEAR(state_map["lift_joint/position"]->get_value(), 0.075, 1e-9);
   EXPECT_NEAR(state_map["suction_slide_joint/position"]->get_value(), 0.09, 1e-9);
+  for (int i = 0; i < 10; ++i) {
+    ASSERT_EQ(hw.write(now, dt), hardware_interface::return_type::OK);
+    ASSERT_EQ(hw.read(now, dt), hardware_interface::return_type::OK);
+  }
+  EXPECT_NEAR(state_map["lift_joint/position"]->get_value(), 0.18, 1e-9);
 
   ASSERT_EQ(
     hw.on_deactivate(rclcpp_lifecycle::State()),

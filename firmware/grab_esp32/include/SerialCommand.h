@@ -30,6 +30,10 @@ public:
     SerialCommand();
 
     static bool parseCommandLine(const char* line, Command& out);
+    static bool validateCommandRange(
+        const Command& cmd,
+        int32_t* minValOut = nullptr,
+        int32_t* maxValOut = nullptr);
 
 #ifdef ARDUINO
     void begin();

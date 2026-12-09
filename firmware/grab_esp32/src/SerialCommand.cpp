@@ -1,4 +1,5 @@
 #include "SerialCommand.h"
+#include "config.h"
 
 #include <cctype>
 #include <climits>
@@ -155,6 +156,57 @@ bool SerialCommand::parseCommandLine(const char* line, Command& out) {
     }
 
     return false;
+}
+
+bool SerialCommand::validateCommandRange(
+    const Command& cmd,
+    int32_t* minValOut,
+    int32_t* maxValOut) {
+    int32_t minVal = 0;
+    int32_t maxVal = 0;
+
+    switch (cmd.type) {
+        case CommandType::SetA:
+        case CommandType::SetB:
+            minVal = -static_cast<int32_t>(grab_fw::MAX_WHEEL_RPM);
+            maxVal = static_cast<int32_t>(grab_fw::MAX_WHEEL_RPM);
+            break;
+        case CommandType::SetMast:
+            minVal = static_cast<int32_t>(grab_fw::MAST_MIN_DEG);
+            maxVal = static_cast<int32_t>(grab_fw::MAST_MAX_DEG);
+            break;
+        case CommandType::SetLift:
+            minVal = static_cast<int32_t>(grab_fw::LIFT_MIN_MM);
+            maxVal = static_cast<int32_t>(grab_fw::LIFT_MAX_MM);
+            break;
+        case CommandType::SetSlide:
+            minVal = static_cast<int32_t>(grab_fw::SLIDE_MIN_MM);
+            maxVal = static_cast<int32_t>(grab_fw::SLIDE_MAX_MM);
+            break;
+        case CommandType::Vacuum:
+            minVal = 0;
+            maxVal = 1;
+            break;
+        case CommandType::Stop:
+        case CommandType::Home:
+        case CommandType::None:
+        default:
+            if (minValOut != nullptr) {
+                *minValOut = 0;
+            }
+            if (maxValOut != nullptr) {
+                *maxValOut = 0;
+            }
+            return true;
+    }
+
+    if (minValOut != nullptr) {
+        *minValOut = minVal;
+    }
+    if (maxValOut != nullptr) {
+        *maxValOut = maxVal;
+    }
+    return cmd.value >= minVal && cmd.value <= maxVal;
 }
 
 #ifdef ARDUINO

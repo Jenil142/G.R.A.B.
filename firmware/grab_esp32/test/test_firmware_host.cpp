@@ -8,6 +8,7 @@
 #include "SerialCommand.h"
 #include "config.h"
 #include "pid.h"
+#include "watchdog.h"
 
 namespace {
 
@@ -270,6 +271,83 @@ void testParseRejectsInvalidLines() {
     }
 }
 
+void testCommandRangeValidationRejectsOverflow() {
+    SerialCommand::Command cmd;
+    int32_t minVal = 0;
+    int32_t maxVal = 0;
+
+    // Int16 wrap-around hazard: 40000 would narrow to -25536 if not validated in int32_t.
+    assert(parseCommandLine("SET A 40000", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd, &minVal, &maxVal));
+    assert(minVal == -grab_fw::MAX_WHEEL_RPM && maxVal == grab_fw::MAX_WHEEL_RPM);
+
+    assert(parseCommandLine("SET B -40000", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd, &minVal, &maxVal));
+
+    assert(parseCommandLine("SET A 100", cmd));
+    assert(SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET A -100", cmd));
+    assert(SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET A 101", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+
+    // Signed mast range [-360, 32767] and 92 cm lift range [-172, 597]
+    assert(grab_fw::MAST_MIN_DEG == -360);
+    assert(grab_fw::MAST_MAX_DEG == 32767);
+    assert(grab_fw::LIFT_MAX_MM == 597);
+
+    assert(parseCommandLine("SET MAST -27", cmd));
+    assert(SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET MAST -360", cmd));
+    assert(SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET MAST -361", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET MAST 40000", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+
+    assert(parseCommandLine("SET LIFT 597", cmd));
+    assert(SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET LIFT 598", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET LIFT -173", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+
+    assert(parseCommandLine("SET SLIDE 165", cmd));
+    assert(SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET SLIDE 166", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+    assert(parseCommandLine("SET SLIDE -1", cmd));
+    assert(!SerialCommand::validateCommandRange(cmd));
+
+    SerialCommand::Command badVac{SerialCommand::CommandType::Vacuum, 2};
+    assert(!SerialCommand::validateCommandRange(badVac));
+    SerialCommand::Command okVac{SerialCommand::CommandType::Vacuum, 1};
+    assert(SerialCommand::validateCommandRange(okVac));
+}
+
+void testHostWatchdogStopsDriveAndManipulator() {
+    grab_fw::HostWatchdog wd(grab_fw::WATCHDOG_TIMEOUT_MS);
+    assert(!wd.isArmed());
+    assert(!wd.checkTimeout(1000));
+
+    // Armed by any host command (drive or manipulator/vacuum)
+    wd.feed(1000);
+    assert(wd.isArmed());
+    assert(!wd.checkTimeout(1499));
+    // Re-fed before timeout
+    wd.feed(1400);
+    assert(!wd.checkTimeout(1899));
+    // Fires at >= 500 ms without commands and disarms
+    assert(wd.checkTimeout(1900));
+    assert(!wd.isArmed());
+    assert(!wd.checkTimeout(2500));
+
+    // Disarm (STOP) prevents firing
+    wd.feed(3000);
+    wd.disarm();
+    assert(!wd.checkTimeout(4000));
+}
+
 }  // namespace
 
 int main() {
@@ -282,6 +360,8 @@ int main() {
     RUN_TEST(testParseAllValidCommands);
     RUN_TEST(testParseWhitespaceAndMixedCase);
     RUN_TEST(testParseRejectsInvalidLines);
+    RUN_TEST(testCommandRangeValidationRejectsOverflow);
+    RUN_TEST(testHostWatchdogStopsDriveAndManipulator);
 
     std::printf("All %d host firmware tests passed.\n", gTestsRun);
     return 0;

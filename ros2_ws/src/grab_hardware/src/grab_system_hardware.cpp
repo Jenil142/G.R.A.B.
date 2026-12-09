@@ -79,6 +79,11 @@ double sanitize_finite(double value, double fallback = 0.0)
 
 }  // namespace
 
+GrabSystemHardware::~GrabSystemHardware()
+{
+  stop_vacuum_bridge();
+}
+
 #if defined(GRAB_HW_USE_INTERFACE_PARAMS) && GRAB_HW_USE_INTERFACE_PARAMS
 hardware_interface::CallbackReturn GrabSystemHardware::on_init(
   const hardware_interface::HardwareComponentInterfaceParams & params)
@@ -136,13 +141,21 @@ hardware_interface::CallbackReturn GrabSystemHardware::init_from_hardware_info()
     {
       keepalive_period_sec_ = std::stod(it->second);
     }
+    if (
+      auto it = params.find("encoder_timeout_sec");
+      it != params.end() && !it->second.empty())
+    {
+      encoder_timeout_sec_ = std::stod(it->second);
+    }
   } catch (const std::exception & ex) {
     RCLCPP_ERROR(kLogger, "Failed to parse numeric hardware parameter: %s", ex.what());
     return hardware_interface::CallbackReturn::ERROR;
   }
 
   if (baud_rate_ <= 0 || !std::isfinite(command_rate_hz_) || command_rate_hz_ <= 0.0 ||
-    max_wheel_rpm_ <= 0 || !std::isfinite(keepalive_period_sec_) || keepalive_period_sec_ <= 0.0)
+    max_wheel_rpm_ <= 0 || !std::isfinite(keepalive_period_sec_) ||
+    keepalive_period_sec_ <= 0.0 || !std::isfinite(encoder_timeout_sec_) ||
+    encoder_timeout_sec_ <= 0.0)
   {
     RCLCPP_ERROR(kLogger, "Hardware parameters must be strictly positive");
     return hardware_interface::CallbackReturn::ERROR;
@@ -254,6 +267,7 @@ hardware_interface::CallbackReturn GrabSystemHardware::on_configure(
 {
   reset_motion_state();
   if (use_mock_hardware_) {
+    start_vacuum_bridge();
     RCLCPP_INFO(kLogger, "Configured GrabSystemHardware in mock hardware mode");
     return hardware_interface::CallbackReturn::SUCCESS;
   }
@@ -263,6 +277,7 @@ hardware_interface::CallbackReturn GrabSystemHardware::on_configure(
     RCLCPP_ERROR(kLogger, "Failed to configure serial hardware: %s", err.c_str());
     return hardware_interface::CallbackReturn::ERROR;
   }
+  start_vacuum_bridge();
   RCLCPP_INFO(
     kLogger,
     "Opened ESP32 serial port '%s' at %d baud",
@@ -274,6 +289,7 @@ hardware_interface::CallbackReturn GrabSystemHardware::on_configure(
 hardware_interface::CallbackReturn GrabSystemHardware::on_cleanup(
   const rclcpp_lifecycle::State &)
 {
+  stop_vacuum_bridge();
   if (!use_mock_hardware_ && transport_.is_open()) {
     transport_.write_all(format_stop());
     transport_.close_port();
@@ -305,6 +321,15 @@ hardware_interface::CallbackReturn GrabSystemHardware::on_activate(
   last_sent_left_rpm_ = 0;
   last_sent_right_rpm_ = 0;
   last_command_time_ = std::chrono::steady_clock::time_point{};
+  last_encoder_time_ = std::chrono::steady_clock::time_point{};
+  has_received_encoder_ = false;
+  last_encoder_warn_time_ = std::chrono::steady_clock::time_point{};
+  last_manip_time_ = std::chrono::steady_clock::time_point{};
+  has_received_manip_ = false;
+  vacuum_attached_.store(false);
+  pending_vacuum_cmd_.store(false);
+  has_pending_vacuum_cmd_.store(false);
+  last_vacuum_pub_time_ = std::chrono::steady_clock::time_point{};
 
   write_zero_commands_to_interfaces();
   sync_states_to_interfaces();
@@ -318,6 +343,9 @@ hardware_interface::CallbackReturn GrabSystemHardware::on_deactivate(
   right_wheel_.cmd_velocity = 0.0;
   left_wheel_.velocity = 0.0;
   right_wheel_.velocity = 0.0;
+  vacuum_attached_.store(false);
+  has_pending_vacuum_cmd_.store(false);
+  publish_vacuum_state(false);
   write_zero_commands_to_interfaces();
   sync_states_to_interfaces();
 
@@ -336,6 +364,7 @@ hardware_interface::CallbackReturn GrabSystemHardware::on_deactivate(
 hardware_interface::CallbackReturn GrabSystemHardware::on_shutdown(
   const rclcpp_lifecycle::State &)
 {
+  stop_vacuum_bridge();
   if (!use_mock_hardware_ && transport_.is_open()) {
     transport_.write_all(format_stop());
     transport_.close_port();
@@ -349,6 +378,7 @@ hardware_interface::return_type GrabSystemHardware::read(
 {
   const double raw_dt = period.seconds();
   const double dt = (std::isfinite(raw_dt) && raw_dt > 0.0) ? raw_dt : 0.0;
+  const auto steady_now = std::chrono::steady_clock::now();
 
   sync_commands_from_interfaces();
 
@@ -357,11 +387,28 @@ hardware_interface::return_type GrabSystemHardware::read(
     right_wheel_.velocity = right_wheel_.cmd_velocity;
     left_wheel_.position += left_wheel_.velocity * dt;
     right_wheel_.position += right_wheel_.velocity * dt;
+
+    for (auto & joint : manipulator_joints_) {
+      const double prev_pos = joint.position;
+      const double max_step = mock_slew_rate(joint.cmd_type) * dt;
+      const double delta = joint.cmd_position - joint.position;
+      if (std::abs(delta) <= max_step) {
+        joint.position = joint.cmd_position;
+      } else {
+        joint.position += std::copysign(max_step, delta);
+      }
+      joint.velocity = (dt > 1e-6) ? ((joint.position - prev_pos) / dt) : 0.0;
+    }
   } else {
     const auto lines = transport_.read_lines();
     int latest_left_rpm = 0;
     int latest_right_rpm = 0;
     bool got_encoder = false;
+    int latest_mast_deg = 0;
+    int latest_lift_mm = 0;
+    int latest_slide_mm = 0;
+    bool latest_vac = false;
+    bool got_manip = false;
     for (const auto & line : lines) {
       int parsed_left = 0;
       int parsed_right = 0;
@@ -369,20 +416,90 @@ hardware_interface::return_type GrabSystemHardware::read(
         latest_left_rpm = parsed_left;
         latest_right_rpm = parsed_right;
         got_encoder = true;
+        continue;
+      }
+      int parsed_mast = 0;
+      int parsed_lift = 0;
+      int parsed_slide = 0;
+      bool parsed_vac = false;
+      if (parse_manipulator_line(line, parsed_mast, parsed_lift, parsed_slide, parsed_vac)) {
+        latest_mast_deg = parsed_mast;
+        latest_lift_mm = parsed_lift;
+        latest_slide_mm = parsed_slide;
+        latest_vac = parsed_vac;
+        got_manip = true;
       }
     }
+
     if (got_encoder) {
       left_wheel_.velocity = rpm_to_rad_per_sec(latest_left_rpm);
       right_wheel_.velocity = rpm_to_rad_per_sec(latest_right_rpm);
+      last_encoder_time_ = steady_now;
+      has_received_encoder_ = true;
+    } else if (has_received_encoder_) {
+      const double elapsed_sec =
+        std::chrono::duration<double>(steady_now - last_encoder_time_).count();
+      if (elapsed_sec > encoder_timeout_sec_) {
+        left_wheel_.velocity = 0.0;
+        right_wheel_.velocity = 0.0;
+        const double since_warn =
+          (last_encoder_warn_time_ == std::chrono::steady_clock::time_point{}) ?
+          2.0 :
+          std::chrono::duration<double>(steady_now - last_encoder_warn_time_).count();
+        if (since_warn >= 1.0) {
+          RCLCPP_WARN(
+            kLogger,
+            "Encoder telemetry stale (%.2f s > %.2f s timeout) - zeroing wheel velocities",
+            elapsed_sec,
+            encoder_timeout_sec_);
+          last_encoder_warn_time_ = steady_now;
+        }
+      }
     }
+
     left_wheel_.position += left_wheel_.velocity * dt;
     right_wheel_.position += right_wheel_.velocity * dt;
+
+    if (got_manip) {
+      const double manip_dt = has_received_manip_ ?
+        std::chrono::duration<double>(steady_now - last_manip_time_).count() :
+        dt;
+      last_manip_time_ = steady_now;
+      has_received_manip_ = true;
+
+      for (auto & joint : manipulator_joints_) {
+        const double prev_pos = joint.position;
+        switch (joint.cmd_type) {
+          case ManipulatorCommandType::kMastDeg:
+            joint.position = deg_to_rad(latest_mast_deg);
+            break;
+          case ManipulatorCommandType::kLiftMm:
+            joint.position = mm_to_meters(latest_lift_mm);
+            break;
+          case ManipulatorCommandType::kSlideMm:
+            joint.position = mm_to_meters(latest_slide_mm);
+            break;
+          case ManipulatorCommandType::kNone:
+          default:
+            break;
+        }
+        joint.velocity = (manip_dt > 1e-6) ? ((joint.position - prev_pos) / manip_dt) : 0.0;
+      }
+
+      const bool prev_vac = vacuum_attached_.exchange(latest_vac);
+      if (latest_vac != prev_vac) {
+        publish_vacuum_state(latest_vac);
+        last_vacuum_pub_time_ = steady_now;
+      }
+    }
   }
 
-  for (auto & joint : manipulator_joints_) {
-    const double prev_pos = joint.position;
-    joint.position = joint.cmd_position;
-    joint.velocity = (dt > 1e-6) ? ((joint.position - prev_pos) / dt) : 0.0;
+  const bool should_pub_vac =
+    (last_vacuum_pub_time_ == std::chrono::steady_clock::time_point{}) ||
+    (std::chrono::duration<double>(steady_now - last_vacuum_pub_time_).count() >= 0.1);
+  if (should_pub_vac) {
+    publish_vacuum_state(vacuum_attached_.load());
+    last_vacuum_pub_time_ = steady_now;
   }
 
   sync_states_to_interfaces();
@@ -434,6 +551,10 @@ hardware_interface::return_type GrabSystemHardware::write(
     }
   }
 
+  if (has_pending_vacuum_cmd_.exchange(false)) {
+    payload += format_set_vacuum(pending_vacuum_cmd_.load());
+  }
+
   if (!payload.empty()) {
     std::string err;
     if (!transport_.write_all(payload, &err)) {
@@ -474,6 +595,15 @@ void GrabSystemHardware::reset_motion_state()
   last_sent_left_rpm_ = 0;
   last_sent_right_rpm_ = 0;
   last_command_time_ = std::chrono::steady_clock::time_point{};
+  last_encoder_time_ = std::chrono::steady_clock::time_point{};
+  has_received_encoder_ = false;
+  last_encoder_warn_time_ = std::chrono::steady_clock::time_point{};
+  last_manip_time_ = std::chrono::steady_clock::time_point{};
+  has_received_manip_ = false;
+  vacuum_attached_.store(false);
+  pending_vacuum_cmd_.store(false);
+  has_pending_vacuum_cmd_.store(false);
+  last_vacuum_pub_time_ = std::chrono::steady_clock::time_point{};
 }
 
 GrabSystemHardware::ManipulatorCommandType GrabSystemHardware::classify_manipulator_joint(
@@ -525,6 +655,86 @@ std::string GrabSystemHardware::format_manipulator_command(
     default:
       return {};
   }
+}
+
+double GrabSystemHardware::mock_slew_rate(ManipulatorCommandType cmd_type)
+{
+  switch (cmd_type) {
+    case ManipulatorCommandType::kMastDeg:
+      return 1.57;
+    case ManipulatorCommandType::kLiftMm:
+      return 0.15;
+    case ManipulatorCommandType::kSlideMm:
+      return 0.20;
+    case ManipulatorCommandType::kNone:
+    default:
+      return 1.0;
+  }
+}
+
+void GrabSystemHardware::start_vacuum_bridge()
+{
+  if (vacuum_node_ || !rclcpp::ok()) {
+    return;
+  }
+  vacuum_node_ = std::make_shared<rclcpp::Node>("grab_hardware_vacuum_bridge");
+  vacuum_pub_ = vacuum_node_->create_publisher<std_msgs::msg::Bool>(
+    "/grab/vacuum/attached", rclcpp::QoS(10));
+  vacuum_service_ = vacuum_node_->create_service<std_srvs::srv::SetBool>(
+    "/grab/vacuum/set",
+    [this](
+      const std::shared_ptr<std_srvs::srv::SetBool::Request> request,
+      std::shared_ptr<std_srvs::srv::SetBool::Response> response)
+    {
+      const bool enable = request->data;
+      if (use_mock_hardware_) {
+        vacuum_attached_.store(enable);
+        publish_vacuum_state(enable);
+        response->success = true;
+        response->message = enable ? "Mock vacuum enabled" : "Mock vacuum disabled";
+      } else {
+        pending_vacuum_cmd_.store(enable);
+        has_pending_vacuum_cmd_.store(true);
+        response->success = true;
+        response->message = enable ? "Queued VAC 1" : "Queued VAC 0";
+      }
+    });
+
+  vacuum_executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
+  vacuum_executor_->add_node(vacuum_node_);
+  vacuum_spin_thread_ = std::thread(
+    [this]() {
+      if (vacuum_executor_) {
+        vacuum_executor_->spin();
+      }
+    });
+}
+
+void GrabSystemHardware::stop_vacuum_bridge()
+{
+  if (vacuum_executor_) {
+    vacuum_executor_->cancel();
+  }
+  if (vacuum_spin_thread_.joinable()) {
+    vacuum_spin_thread_.join();
+  }
+  if (vacuum_executor_ && vacuum_node_) {
+    vacuum_executor_->remove_node(vacuum_node_);
+  }
+  vacuum_service_.reset();
+  vacuum_pub_.reset();
+  vacuum_executor_.reset();
+  vacuum_node_.reset();
+}
+
+void GrabSystemHardware::publish_vacuum_state(bool attached)
+{
+  if (!vacuum_pub_ || !rclcpp::ok()) {
+    return;
+  }
+  std_msgs::msg::Bool msg;
+  msg.data = attached;
+  vacuum_pub_->publish(msg);
 }
 
 void GrabSystemHardware::cache_interface_handles()

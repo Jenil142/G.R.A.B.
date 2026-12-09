@@ -181,6 +181,7 @@ def test_bringup_qr_and_mission_defaults() -> None:
     rb_default = _eval_declared_defaults(robot_launch, {})
     assert rb_default['use_camera'] == 'true'
     assert rb_default['use_qr_decoder'] == 'true'
+    assert rb_default['enable_manipulation'] == 'true'
     assert rb_default['use_mission_manager'] == 'false'
 
     rb_no_cam = _eval_declared_defaults(robot_launch, {'use_camera': 'false'})
@@ -210,6 +211,23 @@ def test_bringup_qr_and_mission_defaults() -> None:
     assert unknown_default['world_name'] == 'warehouse_unknown'
     assert unknown_default['auto_explore'] == 'true'
     assert unknown_default['use_manipulation_skills'] == 'true'
+
+
+def test_robot_bringup_declares_manipulation_skill_server() -> None:
+    """Verify robot_bringup.launch.py launches manipulation_skill_server with params."""
+    pkg_share = get_package_share_directory('grab_bringup')
+    robot_launch = os.path.join(pkg_share, 'launch', 'robot_bringup.launch.py')
+    with open(robot_launch, 'r', encoding='utf-8') as f:
+        tree = ast.parse(f.read(), filename=robot_launch)
+    string_literals = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    assert 'grab_manipulation' in string_literals
+    assert 'manipulation_skill_server' in string_literals
+    assert 'manipulation_params.yaml' in string_literals
+    assert 'enable_manipulation' in string_literals
 
 
 def test_mission_waypoints_yaml_integration() -> None:

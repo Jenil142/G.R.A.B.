@@ -41,10 +41,12 @@ def generate_launch_description():
     """Generate launch description for ros2_control, sensors, and health monitor."""
     bringup_share = FindPackageShare('grab_bringup')
     desc_share = FindPackageShare('grab_same_bom_description')
+    manip_share = FindPackageShare('grab_manipulation')
 
     xacro_file = PathJoinSubstitution([desc_share, 'urdf', 'grab_same_bom.urdf.xacro'])
     controllers_file = PathJoinSubstitution([bringup_share, 'config', 'real_controllers.yaml'])
     hardware_params_file = PathJoinSubstitution([bringup_share, 'config', 'hardware_params.yaml'])
+    manip_params_file = PathJoinSubstitution([manip_share, 'config', 'manipulation_params.yaml'])
 
     use_mock_hardware = LaunchConfiguration('use_mock_hardware')
     serial_port = LaunchConfiguration('serial_port')
@@ -53,6 +55,7 @@ def generate_launch_description():
     use_lidar = LaunchConfiguration('use_lidar')
     use_camera = LaunchConfiguration('use_camera')
     use_qr_decoder = LaunchConfiguration('use_qr_decoder')
+    enable_manipulation = LaunchConfiguration('enable_manipulation')
     use_mission_manager = LaunchConfiguration('use_mission_manager')
     dry_run_mode = LaunchConfiguration('dry_run_mode')
     require_qr_verification = LaunchConfiguration('require_qr_verification')
@@ -201,6 +204,18 @@ def generate_launch_description():
         condition=IfCondition(use_qr_decoder),
     )
 
+    manipulation_skill_server_node = Node(
+        package='grab_manipulation',
+        executable='manipulation_skill_server',
+        name='manipulation_skill_server',
+        output='screen',
+        parameters=[
+            manip_params_file,
+            {'use_sim_time': False},
+        ],
+        condition=IfCondition(enable_manipulation),
+    )
+
     mission_manager_node = Node(
         package='grab_mission_manager',
         executable='mission_manager_node',
@@ -253,6 +268,11 @@ def generate_launch_description():
             description='Launch grab_perception qr_decoder_node (defaults to use_camera).',
         ),
         DeclareLaunchArgument(
+            'enable_manipulation',
+            default_value='true',
+            description='Launch grab_manipulation manipulation_skill_server node.',
+        ),
+        DeclareLaunchArgument(
             'use_mission_manager',
             default_value='false',
             description='Launch grab_mission_manager autonomous mission state machine.',
@@ -280,5 +300,6 @@ def generate_launch_description():
         rplidar_node,
         camera_node,
         qr_decoder_node,
+        manipulation_skill_server_node,
         mission_manager_node,
     ])

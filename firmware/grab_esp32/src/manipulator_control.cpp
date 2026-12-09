@@ -106,6 +106,14 @@ void ManipulatorControl::update() {
     _updateAxis(_lift, nowUs);
 }
 
+int16_t ManipulatorControl::getMastCurrentDeg() const {
+    return _stepsToUnit(_mast);
+}
+
+int16_t ManipulatorControl::getLiftCurrentMm() const {
+    return _stepsToUnit(_lift);
+}
+
 int16_t ManipulatorControl::_clampInt16(int16_t val, int16_t minVal, int16_t maxVal) {
     if (val < minVal) {
         return minVal;
@@ -173,9 +181,16 @@ void ManipulatorControl::_stopAxis(StepperAxis& axis) {
     axis.pulseHigh = false;
     axis.targetSteps = axis.currentSteps;
     if (axis.stepsPerUnit > 0.0f) {
-        axis.targetUnit =
-            static_cast<int16_t>(lroundf(static_cast<float>(axis.currentSteps) / axis.stepsPerUnit));
+        axis.targetUnit = _stepsToUnit(axis);
     }
+}
+
+int16_t ManipulatorControl::_stepsToUnit(const StepperAxis& axis) {
+    if (axis.stepsPerUnit <= 0.0f) {
+        return 0;
+    }
+    return static_cast<int16_t>(
+        lroundf(static_cast<float>(axis.currentSteps) / axis.stepsPerUnit));
 }
 
 void ManipulatorControl::_writeServoUs(uint8_t pin, uint8_t channel, uint32_t pulseUs) {

@@ -132,6 +132,11 @@ int rad_to_deg_int(double rad)
   return static_cast<int>(clamped);
 }
 
+double deg_to_rad(int deg)
+{
+  return (static_cast<double>(deg) * kPi) / 180.0;
+}
+
 int meters_to_mm_int(double m)
 {
   if (!std::isfinite(m)) {
@@ -143,6 +148,11 @@ int meters_to_mm_int(double m)
     static_cast<std::int64_t>(std::numeric_limits<int>::min()),
     static_cast<std::int64_t>(std::numeric_limits<int>::max()));
   return static_cast<int>(clamped);
+}
+
+double mm_to_meters(int mm)
+{
+  return static_cast<double>(mm) / 1000.0;
 }
 
 std::string format_set_left_rpm(int rpm)
@@ -224,6 +234,60 @@ bool parse_encoder_line(std::string_view line, int & left_rpm, int & right_rpm)
 
   left_rpm = parsed_left;
   right_rpm = parsed_right;
+  return true;
+}
+
+bool parse_manipulator_line(
+  std::string_view line,
+  int & mast_deg,
+  int & lift_mm,
+  int & slide_mm,
+  bool & vacuum_on)
+{
+  std::string_view sv = trim_whitespace(line);
+  if (!consume_prefix(sv, "[Manip]")) {
+    return false;
+  }
+  if (skip_horizontal_ws(sv) == 0 || !consume_prefix(sv, "M:")) {
+    return false;
+  }
+  skip_horizontal_ws(sv);
+  int parsed_mast = 0;
+  if (!parse_int(sv, parsed_mast)) {
+    return false;
+  }
+  if (skip_horizontal_ws(sv) == 0 || !consume_prefix(sv, "L:")) {
+    return false;
+  }
+  skip_horizontal_ws(sv);
+  int parsed_lift = 0;
+  if (!parse_int(sv, parsed_lift)) {
+    return false;
+  }
+  if (skip_horizontal_ws(sv) == 0 || !consume_prefix(sv, "S:")) {
+    return false;
+  }
+  skip_horizontal_ws(sv);
+  int parsed_slide = 0;
+  if (!parse_int(sv, parsed_slide)) {
+    return false;
+  }
+  if (skip_horizontal_ws(sv) == 0 || !consume_prefix(sv, "V:")) {
+    return false;
+  }
+  skip_horizontal_ws(sv);
+  int parsed_vac = 0;
+  if (!parse_int(sv, parsed_vac) || (parsed_vac != 0 && parsed_vac != 1)) {
+    return false;
+  }
+  if (!sv.empty()) {
+    return false;
+  }
+
+  mast_deg = parsed_mast;
+  lift_mm = parsed_lift;
+  slide_mm = parsed_slide;
+  vacuum_on = (parsed_vac == 1);
   return true;
 }
 
