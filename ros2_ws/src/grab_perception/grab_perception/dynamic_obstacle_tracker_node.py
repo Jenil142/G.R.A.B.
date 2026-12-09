@@ -23,6 +23,7 @@
 import json
 import math
 import struct
+from typing import Sequence
 
 from geometry_msgs.msg import Point
 from grab_perception.dynamic_obstacle_tracker import (
@@ -30,6 +31,7 @@ from grab_perception.dynamic_obstacle_tracker import (
     DynamicObstacleTracker,
     flag_occluded_clusters,
     mask_dynamic_beams,
+    predict_track_poses,
     TrackedObject,
 )
 import numpy as np
@@ -110,9 +112,16 @@ def _make_dynamic_pointcloud2(
 
 
 def _make_dynamic_markers(
-    tracks: list[TrackedObject], frame_id: str, stamp
+    tracks: list[TrackedObject],
+    frame_id: str,
+    stamp,
+    horizons_sec: Sequence[float] = (0.0, 0.35, 0.70, 1.05, 1.40),
+    pad_m: float = 0.04,
+    uncertainty_growth_mps: float = 0.04,
+    max_prediction_dist_m: float = 1.8,
+    min_predict_speed_mps: float = 0.08,
 ) -> MarkerArray:
-    """Build MarkerArray with crimson cylinders, yellow velocity arrows, and labels."""
+    """Build MarkerArray with body, predictive cone, velocity arrows, and labels."""
     arr = MarkerArray()
     clear_marker = Marker()
     clear_marker.header.frame_id = frame_id
@@ -143,6 +152,40 @@ def _make_dynamic_markers(
         cyl.color.b = 0.18
         cyl.color.a = 0.85
         arr.markers.append(cyl)
+
+        poses = predict_track_poses(
+            tr,
+            horizons_sec=horizons_sec,
+            pad_m=pad_m,
+            uncertainty_growth_mps=uncertainty_growth_mps,
+            max_prediction_dist_m=max_prediction_dist_m,
+            min_predict_speed_mps=min_predict_speed_mps,
+        )
+        future_poses = [(h, px, py, rad) for h, px, py, rad in poses if h > 0.0]
+        n_future = len(future_poses)
+        for idx, (_, px, py, rad) in enumerate(future_poses, start=1):
+            frac = (idx - 1) / (n_future - 1) if n_future > 1 else 0.0
+            alpha = 0.45 - 0.30 * frac
+            pred = Marker()
+            pred.header.frame_id = frame_id
+            pred.header.stamp = stamp
+            pred.ns = 'dynamic_obstacles_pred'
+            pred.id = tr.track_id * 100 + idx
+            pred.type = Marker.CYLINDER
+            pred.action = Marker.ADD
+            pred.pose.position.x = float(px)
+            pred.pose.position.y = float(py)
+            pred.pose.position.z = 0.225
+            pred.pose.orientation.w = 1.0
+            pred_diam = max(0.10, 2.0 * float(rad))
+            pred.scale.x = pred_diam
+            pred.scale.y = pred_diam
+            pred.scale.z = 0.45
+            pred.color.r = 1.0
+            pred.color.g = 0.65
+            pred.color.b = 0.05
+            pred.color.a = float(alpha)
+            arr.markers.append(pred)
 
         if speed >= 0.02:
             arrow = Marker()
@@ -228,6 +271,24 @@ class DynamicObstacleTrackerNode(Node):
         )
         self.occlusion_neighbor_beams = int(
             self.declare_parameter('occlusion_neighbor_beams', 3).value
+        )
+        self.prediction_horizons_sec = tuple(
+            float(h)
+            for h in self.declare_parameter(
+                'prediction_horizons_sec', [0.0, 0.35, 0.70, 1.05, 1.40]
+            ).value
+        )
+        self.prediction_pad_m = float(
+            self.declare_parameter('prediction_pad_m', 0.04).value
+        )
+        self.uncertainty_growth_mps = float(
+            self.declare_parameter('uncertainty_growth_mps', 0.04).value
+        )
+        self.max_prediction_dist_m = float(
+            self.declare_parameter('max_prediction_dist_m', 1.8).value
+        )
+        self.min_predict_speed_mps = float(
+            self.declare_parameter('min_predict_speed_mps', 0.08).value
         )
 
         self.tracker = DynamicObstacleTracker(
@@ -324,12 +385,27 @@ class DynamicObstacleTrackerNode(Node):
         )
         self.static_scan_pub.publish(_copy_scan_with_ranges(msg, masked_ranges))
 
-        footprint_pts = self.tracker.predict_footprint_points()
+        footprint_pts = self.tracker.predict_footprint_points(
+            horizons_sec=self.prediction_horizons_sec,
+            pad_m=self.prediction_pad_m,
+            uncertainty_growth_mps=self.uncertainty_growth_mps,
+            max_prediction_dist_m=self.max_prediction_dist_m,
+            min_predict_speed_mps=self.min_predict_speed_mps,
+        )
         self.cloud_pub.publish(
             _make_dynamic_pointcloud2(footprint_pts, self.track_frame, msg.header.stamp)
         )
         self.marker_pub.publish(
-            _make_dynamic_markers(confirmed, self.track_frame, msg.header.stamp)
+            _make_dynamic_markers(
+                confirmed,
+                self.track_frame,
+                msg.header.stamp,
+                horizons_sec=self.prediction_horizons_sec,
+                pad_m=self.prediction_pad_m,
+                uncertainty_growth_mps=self.uncertainty_growth_mps,
+                max_prediction_dist_m=self.max_prediction_dist_m,
+                min_predict_speed_mps=self.min_predict_speed_mps,
+            )
         )
 
         payload = [
@@ -342,6 +418,22 @@ class DynamicObstacleTrackerNode(Node):
                 'vy': round(float(tr.vy), 4),
                 'speed': round(float(math.hypot(tr.vx, tr.vy)), 4),
                 'radius': round(float(tr.radius_m), 4),
+                'predicted_poses': [
+                    {
+                        't': round(float(h), 4),
+                        'x': round(float(px), 4),
+                        'y': round(float(py), 4),
+                        'r': round(float(rad), 4),
+                    }
+                    for h, px, py, rad in predict_track_poses(
+                        tr,
+                        horizons_sec=self.prediction_horizons_sec,
+                        pad_m=self.prediction_pad_m,
+                        uncertainty_growth_mps=self.uncertainty_growth_mps,
+                        max_prediction_dist_m=self.max_prediction_dist_m,
+                        min_predict_speed_mps=self.min_predict_speed_mps,
+                    )
+                ],
             }
             for tr in confirmed
         ]
