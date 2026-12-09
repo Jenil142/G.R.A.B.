@@ -37,6 +37,29 @@ REQUIRED_WAYPOINTS: tuple[str, ...] = (
     'place_release',
 )
 MAX_LATERAL_OFFSET_M: float = 0.35
+MAX_QR_CANDIDATES: int = 128
+QR_CANDIDATE_TTL_SEC: float = 30.0
+
+
+def prune_qr_candidates(
+    candidates: dict[str, tuple[dict[str, Any], float]],
+    now_mono: float,
+    max_entries: int = MAX_QR_CANDIDATES,
+    ttl_sec: float = QR_CANDIDATE_TTL_SEC,
+) -> None:
+    """Evict stale (> ttl_sec) and oldest entries so candidates stays <= max_entries."""
+    cutoff = float(now_mono) - max(0.0, float(ttl_sec))
+    stale_keys = [k for k, (_, ts) in candidates.items() if ts < cutoff]
+    for key in stale_keys:
+        del candidates[key]
+    limit = max(1, int(max_entries))
+    if len(candidates) > limit:
+        overflow = len(candidates) - limit
+        oldest_keys = sorted(
+            candidates.keys(), key=lambda k: candidates[k][1]
+        )[:overflow]
+        for key in oldest_keys:
+            del candidates[key]
 
 
 def normalize_qr_text(text: Any) -> str:
@@ -614,15 +637,15 @@ class MissionStateMachine:
     def matches_qr_payload(
         self, raw_text: str, valid: bool, rack_id: str | None
     ) -> bool:
-        """Return True when a QR detection satisfies target QR or rack constraints."""
+        """Return True when a valid QR detection satisfies target QR or rack constraints."""
         if not isinstance(raw_text, str) or not raw_text.strip():
+            return False
+        if not valid:
             return False
         if self._target_qr:
             norm_full = normalize_qr_text(raw_text)
             norm_prefix = normalize_qr_text(raw_text.split('|', 1)[0])
             return norm_full == self._target_qr or norm_prefix == self._target_qr
-        if not valid:
-            return False
         target = self.active_rack_target
         if target is not None and target.expected_qr_rack_id:
             norm_rack = rack_id.strip().upper() if isinstance(rack_id, str) else ''
@@ -790,16 +813,20 @@ class MissionStateMachine:
         if (
             self._state == MissionState.DETECT_AND_VERIFY
             and reason == 'qr_verification_timeout'
-            and self._target_qr
         ):
             next_rack = self._next_search_rack()
             if next_rack is not None:
                 prev_rack = self._active_rack
                 self._active_rack = next_rack
+                target_desc = (
+                    f'Target QR {self._target_qr!r}'
+                    if self._target_qr
+                    else 'Valid QR'
+                )
                 return self._transition(
                     MissionState.NAVIGATE_TO_ZONE,
                     f'search_advance:{next_rack}',
-                    f'Target QR {self._target_qr!r} not at {prev_rack!r}; '
+                    f'{target_desc} not at {prev_rack!r}; '
                     f'advancing search to {next_rack!r}',
                 )
         if self._state == MissionState.RECOVERY:

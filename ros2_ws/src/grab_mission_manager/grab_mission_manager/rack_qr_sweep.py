@@ -59,13 +59,16 @@ class ScannedQrRecord:
 class SweepResult:
     """Structured outcome of a rack QR sweep pass."""
 
-    status: str  # 'FOUND', 'NOT_FOUND', or 'ABORTED'
+    status: str  # 'FOUND', 'NOT_FOUND', 'MOVE_FAILED', or 'ABORTED'
     rack_name: str
     target_box_id: str
     matched_record: ScannedQrRecord | None
     scanned_qrs: tuple[str, ...]
     scanned_records: tuple[ScannedQrRecord, ...]
     steps_executed: int
+    move_failed: bool = False
+    restore_failed: bool = False
+    reason: str = ''
 
     @property
     def found(self) -> bool:
@@ -102,8 +105,12 @@ def generate_sweep_plan(
     return steps
 
 
-def qr_matches_target(raw_text: str, target_box_id: str) -> bool:
-    """Return True when raw_text (or its '|' prefix) matches target_box_id."""
+def qr_matches_target(
+    raw_text: str, target_box_id: str, valid: bool = True
+) -> bool:
+    """Return True when a valid raw_text (or its '|' prefix) matches target_box_id."""
+    if not valid:
+        return False
     norm_target = normalize_qr_text(target_box_id)
     if not norm_target:
         return False
@@ -204,7 +211,17 @@ def execute_rack_qr_sweep(
             _log(
                 f'QR sweep rack {rack_name}: manipulator move failed at step {steps_executed}'
             )
-            continue
+            return SweepResult(
+                status='MOVE_FAILED',
+                rack_name=rack_name,
+                target_box_id=norm_target,
+                matched_record=None,
+                scanned_qrs=tuple(seen_order),
+                scanned_records=tuple(records),
+                steps_executed=steps_executed,
+                move_failed=True,
+                reason='manipulator_move_failed',
+            )
 
         step_start = now_fn()
         dwell_deadline = step_start + max(0.05, float(dwell_sec))
@@ -222,6 +239,9 @@ def execute_rack_qr_sweep(
 
             candidates = get_fresh_candidates(step_start)
             for cand in candidates:
+                cand_valid = bool(cand.get('valid', True))
+                if not cand_valid:
+                    continue
                 raw_text = str(cand.get('raw_text', '')).strip()
                 norm_qr = normalize_qr_text(raw_text)
                 if not norm_qr:
@@ -257,18 +277,24 @@ def execute_rack_qr_sweep(
                         f'mast_offset={step.mast_offset_rad:+.2f}rad)'
                     )
 
-                if qr_matches_target(raw_text, norm_target):
+                if qr_matches_target(raw_text, norm_target, valid=cand_valid):
                     _log(
                         f'QR sweep rack {rack_name}: MATCHED {norm_qr} '
                         f'at L{step.shelf_index} (lift={step.lift_m:+.3f}m, '
                         f'mast_offset={step.mast_offset_rad:+.2f}rad)'
                     )
+                    restore_failed = False
                     if abs(step.mast_offset_rad) > 0.02 and not _cancelled():
-                        move_manipulator(
+                        if not move_manipulator(
                             float(base_mast_rad),
                             step.lift_m,
                             float(move_duration_sec),
-                        )
+                        ):
+                            restore_failed = True
+                            _log(
+                                f'QR sweep rack {rack_name}: failed to restore '
+                                f'mast forward after matching {norm_qr}'
+                            )
                     return SweepResult(
                         status='FOUND',
                         rack_name=rack_name,
@@ -277,14 +303,21 @@ def execute_rack_qr_sweep(
                         scanned_qrs=tuple(seen_order),
                         scanned_records=tuple(records),
                         steps_executed=steps_executed,
+                        restore_failed=restore_failed,
                     )
 
             if now_fn() >= dwell_deadline:
                 break
             sleep_fn(min(float(poll_period_sec), max(0.01, dwell_deadline - now_fn())))
 
+    restore_failed = False
     if not _cancelled():
-        move_manipulator(float(base_mast_rad), 0.0, float(move_duration_sec))
+        if not move_manipulator(float(base_mast_rad), 0.0, float(move_duration_sec)):
+            restore_failed = True
+            _log(
+                f'QR sweep rack {rack_name}: failed to restore manipulator '
+                f'to home after sweep'
+            )
     _log(
         f'QR sweep rack {rack_name}: target {norm_target} NOT_FOUND '
         f'(scanned={seen_order})'
@@ -297,4 +330,5 @@ def execute_rack_qr_sweep(
         scanned_qrs=tuple(seen_order),
         scanned_records=tuple(records),
         steps_executed=steps_executed,
+        restore_failed=restore_failed,
     )

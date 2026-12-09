@@ -38,6 +38,7 @@ from grab_mission_manager.mission_state_machine import (
     MissionState,
     MissionStateMachine,
     parse_mission_config,
+    prune_qr_candidates,
 )
 import pytest
 
@@ -133,7 +134,7 @@ def test_nominal_full_mission_cycle() -> None:
 
 def test_qr_timeout_retry_then_recovery_to_safe_stop() -> None:
     """Verify bounded retries (max_retries=2) escalate to SAFE_STOP on 3rd failure."""
-    cfg = _load_default_config()
+    cfg = replace(_load_default_config(), search_order=())
     sm = MissionStateMachine(cfg, require_qr_verification=True)
     assert sm.start_mission('rack_a').accepted is True
     assert sm.on_navigation_succeeded().accepted is True
@@ -487,3 +488,78 @@ def test_compute_pose_correction_steps() -> None:
     assert compute_pose_correction_steps(
         5.63, -0.19, -1.55, target_x, target_y, target_yaw
     ) == (0.0, 0.0, 0.0)
+
+
+def test_qr_validity_enforced_even_when_target_qr_matches() -> None:
+    """Verify invalid QR payloads (valid=False) are rejected even if text matches target_qr."""
+    cfg = _load_default_config()
+    sm = MissionStateMachine(cfg, require_qr_verification=True, target_qr='BOX-A002')
+    assert sm.start_mission('rack_a').accepted is True
+    assert sm.on_navigation_succeeded().accepted is True
+
+    assert sm.matches_qr_payload('BOX-A002', valid=False, rack_id='A') is False
+    assert sm.matches_qr_payload('BOX-A002', valid=True, rack_id='A') is True
+
+    invalid_payload = {
+        'raw_text': 'BOX-A002',
+        'valid': False,
+        'rack_id': 'A',
+        'distance_m': 0.50,
+        'lateral_offset_m': 0.0,
+    }
+    res = sm.on_qr_payload(invalid_payload)
+    assert res.accepted is False
+    assert sm.state == MissionState.DETECT_AND_VERIFY
+
+
+def test_search_order_advances_on_qr_timeout_with_empty_target_qr() -> None:
+    """Verify mission_waypoints.yaml search_order advances even when target_qr is empty."""
+    cfg = _load_default_config()
+    assert cfg.search_order == ('rack_a', 'rack_b')
+    assert len(cfg.dropoff_slots) == 2
+
+    sm = MissionStateMachine(cfg, require_qr_verification=True, target_qr='')
+    assert sm.target_qr == ''
+    assert sm.start_mission('rack_a').accepted is True
+    assert sm.on_navigation_succeeded().accepted is True
+    assert sm.state == MissionState.DETECT_AND_VERIFY
+
+    adv = sm.on_step_failed('qr_verification_timeout')
+    assert adv.accepted is True
+    assert sm.state == MissionState.NAVIGATE_TO_ZONE
+    assert sm.active_rack == 'rack_b'
+    assert sm.retry_count == 0
+
+    # At the final rack in search_order, timeout enters RECOVERY
+    assert sm.on_navigation_succeeded().accepted is True
+    fail_res = sm.on_step_failed('qr_verification_timeout')
+    assert fail_res.accepted is True
+    assert sm.state == MissionState.RECOVERY
+
+
+def test_prune_qr_candidates_enforces_ttl_and_max_entries() -> None:
+    """Verify _qr_candidates eviction removes stale (>30s) and caps at max_entries."""
+    candidates: dict[str, tuple[dict, float]] = {}
+    # Insert 5 stale entries (t=0..4) and 140 fresh entries (t=100..239)
+    for i in range(5):
+        candidates[f'STALE-{i}'] = ({'raw_text': f'STALE-{i}'}, float(i))
+    for i in range(140):
+        candidates[f'FRESH-{i}'] = ({'raw_text': f'FRESH-{i}'}, 100.0 + float(i))
+
+    prune_qr_candidates(candidates, now_mono=240.0, max_entries=128, ttl_sec=30.0)
+    assert len(candidates) <= 128
+    # All stale entries and entries older than 210.0 must be gone
+    for key, (_, ts) in candidates.items():
+        assert not key.startswith('STALE-')
+        assert ts >= 210.0
+
+    # Test max_entries cap when all entries are within TTL
+    candidates.clear()
+    for i in range(150):
+        candidates[f'BOX-{i}'] = ({'raw_text': f'BOX-{i}'}, 500.0 + i * 0.01)
+    prune_qr_candidates(candidates, now_mono=502.0, max_entries=128, ttl_sec=30.0)
+    assert len(candidates) == 128
+    assert 'BOX-0' not in candidates
+    assert 'BOX-21' not in candidates
+    assert 'BOX-22' in candidates
+    assert 'BOX-149' in candidates

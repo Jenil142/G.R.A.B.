@@ -22,6 +22,7 @@
 
 import math
 from pathlib import Path
+import threading
 
 from grab_manipulation.gazebo_vacuum_bridge import (
     compose_transforms,
@@ -31,6 +32,7 @@ from grab_manipulation.kinematics import (
     ManipulatorGeometry,
     shortest_angular_diff,
 )
+from grab_manipulation.manipulation_skill_server import ManipulationSkillServer
 from grab_manipulation.policy_interface import (
     create_policy,
     KinematicBaselinePolicy,
@@ -339,3 +341,47 @@ pose {
     assert line_results[0][0] == 'qr_box_028'
     assert line_results[0][1] == pytest.approx((0.0, 0.0, 0.56), abs=1e-6)
     assert line_results[0][2] == pytest.approx((0.0, 0.0, 0.7071, 1.0), abs=1e-6)
+
+
+def test_wait_for_vacuum_release_polling_and_timeout() -> None:
+    """Verify PlaceBox vacuum release polling succeeds on detach and fails on timeout."""
+    srv = object.__new__(ManipulationSkillServer)
+    srv._state_lock = threading.Lock()
+    srv.require_vacuum_attachment = True
+    srv._using_virtual_vacuum = False
+    srv.vacuum_release_timeout_sec = 2.0
+    srv._box_attached = True
+
+    # 1. Remains attached -> times out and returns False
+    clock = [0.0]
+
+    def fake_sleep(dt: float) -> None:
+        clock[0] += dt
+
+    assert srv._wait_for_vacuum_release(
+        timeout_sec=0.5, poll_period_sec=0.05, sleep_fn=fake_sleep, now_fn=lambda: clock[0]
+    ) is False
+    assert clock[0] >= 0.5 - 1e-6
+
+    # 2. Detaches after 0.15 s -> returns True before timeout
+    clock[0] = 0.0
+    srv._box_attached = True
+
+    def detaching_sleep(dt: float) -> None:
+        clock[0] += dt
+        if clock[0] >= 0.14:
+            srv._box_attached = False
+
+    assert srv._wait_for_vacuum_release(
+        timeout_sec=2.0, poll_period_sec=0.05, sleep_fn=detaching_sleep, now_fn=lambda: clock[0]
+    ) is True
+    assert clock[0] < 0.5
+
+    # 3. Skipped when virtual vacuum fallback is active or require_vacuum_attachment is False
+    srv._box_attached = True
+    srv._using_virtual_vacuum = True
+    assert srv._wait_for_vacuum_release(timeout_sec=0.1, sleep_fn=fake_sleep, now_fn=lambda: 0.0) is True
+
+    srv._using_virtual_vacuum = False
+    srv.require_vacuum_attachment = False
+    assert srv._wait_for_vacuum_release(timeout_sec=0.1, sleep_fn=fake_sleep, now_fn=lambda: 0.0) is True

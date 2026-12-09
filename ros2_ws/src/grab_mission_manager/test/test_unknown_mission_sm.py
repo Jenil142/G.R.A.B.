@@ -21,11 +21,20 @@
 """Unit tests for the unknown-warehouse mission lifecycle state machine."""
 
 import json
+import os
+import threading
+import time
 
+from grab_mission_manager.mission_state_machine import Pose2D
 from grab_mission_manager.unknown_mission_sm import (
     parse_rack_table_json,
     UnknownMissionState,
     UnknownMissionStateMachine,
+)
+from grab_mission_manager.unknown_warehouse_coordinator import (
+    DEFAULT_SAVE_MAP_PATH,
+    UnknownWarehouseCoordinatorNode,
+    verify_saved_map_files,
 )
 
 
@@ -151,3 +160,124 @@ def test_reject_unknown_dest_rack_or_not_idle() -> None:
     sm.reset()
     assert not sm.on_command('pick up BOX-C-005 and place rack Z').accepted
     assert sm.state == UnknownMissionState.IDLE
+
+
+def test_return_to_start_failure_does_not_enter_idle() -> None:
+    """Return-to-start failure must enter RECOVERY/SAFE_STOP, never IDLE."""
+    sm = UnknownMissionStateMachine(max_retries=1, start_in_idle=False)
+    assert sm.on_exploration_complete().new_state == UnknownMissionState.SAVING_MAP
+    assert sm.on_map_saved().new_state == UnknownMissionState.RETURNING_START
+
+    r1 = sm.on_return_to_start_failed('return_to_start_timeout')
+    assert r1.accepted is True
+    assert r1.new_state == UnknownMissionState.RECOVERY
+    assert sm.state != UnknownMissionState.IDLE
+
+    assert sm.execute_recovery().new_state == UnknownMissionState.RETURNING_START
+    r2 = sm.on_return_to_start_failed('return_to_start_timeout')
+    assert r2.accepted is True
+    assert r2.new_state == UnknownMissionState.SAFE_STOP
+    assert sm.state != UnknownMissionState.IDLE
+
+
+def test_active_command_cleared_on_all_transitions_to_idle() -> None:
+    """Clear active_command when returning to IDLE on place success, not found, or reset."""
+    sm = UnknownMissionStateMachine(start_in_idle=True)
+    sm.update_rack_table(parse_rack_table_json(_sample_rack_table_json()))
+
+    # 1. Place success clears active_command
+    assert sm.on_command('pick up BOX-C-005 and place rack A').accepted
+    assert sm.active_command is not None
+    assert sm.on_nav_to_rack_succeeded().accepted
+    assert sm.on_align_to_rack_succeeded().accepted
+    assert sm.on_scan_found('BOX-C-005').accepted
+    assert sm.on_pick_succeeded().accepted
+    assert sm.on_transport_succeeded().accepted
+    assert sm.on_place_succeeded().new_state == UnknownMissionState.IDLE
+    assert sm.active_command is None
+    assert sm.to_status_dict()['target_qr'] == ''
+
+    # 2. Box not found clears active_command
+    assert sm.on_command('pick up BOX-Z-999 and place rack A').accepted
+    assert sm.active_command is not None
+    for _ in range(3):
+        assert sm.on_nav_to_rack_succeeded().accepted
+        assert sm.on_align_to_rack_succeeded().accepted
+        res = sm.on_scan_not_found(())
+    assert res.new_state == UnknownMissionState.IDLE
+    assert sm.active_command is None
+    assert sm.to_status_dict()['target_qr'] == ''
+
+
+def test_verify_saved_map_files_and_default_path(tmp_path) -> None:
+    """Verify map files must exist, be non-empty, and be freshly written; portable default path."""
+    expected_default = os.path.join(
+        os.path.expanduser('~'), '.grab_robot', 'maps', 'unknown_warehouse_map'
+    )
+    assert DEFAULT_SAVE_MAP_PATH == expected_default
+    assert 'GRAB-ROBOT/docs/testing/artifacts' not in DEFAULT_SAVE_MAP_PATH
+
+    prefix = str(tmp_path / 'test_map')
+    now_wall = time.time()
+    ok, err = verify_saved_map_files(prefix, min_mtime=now_wall - 1.0)
+    assert ok is False
+    assert 'missing' in err
+
+    yaml_p = tmp_path / 'test_map.yaml'
+    pgm_p = tmp_path / 'test_map.pgm'
+    yaml_p.write_text('image: test_map.pgm\n', encoding='utf-8')
+    pgm_p.write_bytes(b'')  # empty
+    ok2, err2 = verify_saved_map_files(prefix, min_mtime=now_wall - 1.0)
+    assert ok2 is False
+    assert 'empty' in err2
+
+    pgm_p.write_bytes(b'P5\n1 1\n255\n\x00')
+    # Stale mtime check
+    old_ts = now_wall - 60.0
+    os.utime(yaml_p, (old_ts, old_ts))
+    os.utime(pgm_p, (old_ts, old_ts))
+    ok3, err3 = verify_saved_map_files(prefix, min_mtime=now_wall - 1.0)
+    assert ok3 is False
+    assert 'stale' in err3
+
+    # Fresh non-empty files pass
+    fresh_ts = time.time()
+    os.utime(yaml_p, (fresh_ts, fresh_ts))
+    os.utime(pgm_p, (fresh_ts, fresh_ts))
+    ok4, err4 = verify_saved_map_files(prefix, min_mtime=now_wall - 1.0)
+    assert ok4 is True
+    assert err4 == ''
+
+
+def test_coordinator_fresh_candidates_filters_invalid_and_pose_correction_checks_motion() -> None:
+    """Verify coordinator filters valid=False QR candidates and checks pose correction returns."""
+    coord = object.__new__(UnknownWarehouseCoordinatorNode)
+    coord._lock = threading.Lock()
+    coord._epoch = 1
+    coord._qr_candidates = {
+        'BOX-GOOD': ({'raw_text': 'BOX-GOOD', 'valid': True}, 10.0),
+        'BOX-BAD': ({'raw_text': 'BOX-BAD', 'valid': False}, 10.0),
+        'BOX-OLD': ({'raw_text': 'BOX-OLD', 'valid': True}, 5.0),
+    }
+
+    fresh = coord._get_fresh_candidates_since(9.0)
+    assert len(fresh) == 1
+    assert fresh[0]['raw_text'] == 'BOX-GOOD'
+
+    # Pose correction aborts and returns False when turn or drive fails
+    class _StubLogger:
+        def warning(self, _msg: str) -> None:
+            pass
+
+    coord.get_logger = lambda: _StubLogger()
+    coord._lookup_map_pose = lambda: (0.0, 0.0, 0.0)
+    coord._turn_odom_angle = lambda *_a, **_kw: False
+    coord._drive_odom_distance = lambda *_a, **_kw: True
+    assert coord._correct_pose_to_approach(Pose2D(x=0.5, y=0.0, yaw=0.0), epoch=1) is False
+
+    coord._turn_odom_angle = lambda *_a, **_kw: True
+    coord._drive_odom_distance = lambda *_a, **_kw: False
+    assert coord._correct_pose_to_approach(Pose2D(x=0.5, y=0.0, yaw=0.0), epoch=1) is False
+
+    coord._drive_odom_distance = lambda *_a, **_kw: True
+    assert coord._correct_pose_to_approach(Pose2D(x=0.5, y=0.0, yaw=0.0), epoch=1) is True

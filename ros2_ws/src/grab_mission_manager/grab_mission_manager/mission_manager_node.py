@@ -45,6 +45,7 @@ from grab_mission_manager.mission_state_machine import (
     MissionStateMachine,
     normalize_qr_text,
     Pose2D,
+    prune_qr_candidates,
     TransitionResult,
 )
 from nav2_msgs.action import NavigateToPose
@@ -57,7 +58,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 import rclpy.time
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 import tf2_ros
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
@@ -219,6 +220,12 @@ class MissionManagerNode(Node):
         self.skill_timeout_sec = float(
             self.declare_parameter('skill_timeout_sec', 120.0).value
         )
+        self.vacuum_attached_topic = str(
+            self.declare_parameter('vacuum_attached_topic', '/grab/vacuum/attached').value
+        )
+        self.vacuum_release_timeout_sec = float(
+            self.declare_parameter('vacuum_release_timeout_sec', 2.0).value
+        )
 
         config = load_mission_config(self.waypoints_file)
         if max_retries_param >= 0:
@@ -245,6 +252,7 @@ class MissionManagerNode(Node):
         self._verified_qr_cam_xyz: tuple[float, float, float] | None = None
         self._odom_pose: tuple[float, float, float] | None = None
         self._joint_pos: dict[str, float] = {j: 0.0 for j in MANIPULATOR_JOINTS}
+        self._box_attached = False
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
 
@@ -262,6 +270,9 @@ class MissionManagerNode(Node):
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.create_subscription(
             JointState, self.joint_states_topic, self._on_joint_states, 10
+        )
+        self.create_subscription(
+            Bool, self.vacuum_attached_topic, self._on_vacuum_attached, 10
         )
 
         self.create_service(Trigger, '/grab/start_mission', self._on_start_mission)
@@ -350,6 +361,34 @@ class MissionManagerNode(Node):
             for idx, name in enumerate(msg.name):
                 if name in self._joint_pos and idx < len(msg.position):
                     self._joint_pos[name] = float(msg.position[idx])
+
+    def _on_vacuum_attached(self, msg: Bool) -> None:
+        with self._state_lock:
+            self._box_attached = bool(msg.data)
+
+    def _wait_for_vacuum_release(
+        self,
+        epoch: int,
+        timeout_sec: float | None = None,
+        poll_period_sec: float = 0.05,
+    ) -> bool:
+        timeout = (
+            self.vacuum_release_timeout_sec
+            if timeout_sec is None
+            else float(timeout_sec)
+        )
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            if epoch != self._mission_epoch or not rclpy.ok():
+                return False
+            with self._state_lock:
+                still_attached = self._box_attached
+            if not still_attached:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return False
+            time.sleep(min(float(poll_period_sec), remaining))
 
     def _get_mast_lift(self) -> tuple[float, float]:
         with self._state_lock:
@@ -524,6 +563,7 @@ class MissionManagerNode(Node):
                 norm_prefix = normalize_qr_text(raw_text.split('|', 1)[0])
                 if norm_prefix and norm_prefix != norm_full:
                     self._qr_candidates[norm_prefix] = (cand, now_mono)
+            prune_qr_candidates(self._qr_candidates, now_mono)
         if self._sm.state == MissionState.DETECT_AND_VERIFY:
             self._try_verify_qr(payload)
 
@@ -1446,6 +1486,15 @@ class MissionManagerNode(Node):
         if not place_ok or place_res is None or not bool(place_res.success):
             reason = place_err or 'place_box_result_failed'
             self._post_worker_result(epoch, lambda: self._fail_active_step(reason))
+            return
+
+        # 3b. Verify vacuum release on /grab/vacuum/attached
+        if not self._wait_for_vacuum_release(epoch):
+            if epoch != self._mission_epoch:
+                return
+            self._post_worker_result(
+                epoch, lambda: self._fail_active_step('vacuum_release_unverified')
+            )
             return
 
         # 4. Back out before Nav2 return home

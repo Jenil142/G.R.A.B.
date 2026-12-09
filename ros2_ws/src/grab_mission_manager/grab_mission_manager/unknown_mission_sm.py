@@ -280,6 +280,8 @@ class UnknownMissionStateMachine:
         prev = self._state
         self._state = new_state
         self._last_event = event
+        if new_state == UnknownMissionState.IDLE:
+            self._active_command = None
         return UnknownTransitionResult(
             accepted=True,
             previous_state=prev,
@@ -335,6 +337,17 @@ class UnknownMissionStateMachine:
             'returned_to_start',
             'Returned to start pose; IDLE awaiting /grab/command',
         )
+
+    def on_return_to_start_failed(
+        self, reason: str = 'return_to_start_failed'
+    ) -> UnknownTransitionResult:
+        """Handle return-to-start failure via RECOVERY/SAFE_STOP instead of IDLE."""
+        if self._state != UnknownMissionState.RETURNING_START:
+            return self._reject(
+                'unexpected_return_start_failed',
+                f'Ignored return-to-start failure in state {self._state.value}',
+            )
+        return self.on_step_failed(reason)
 
     def on_command(self, raw_text: str) -> UnknownTransitionResult:
         """Accept natural-language /grab/command in IDLE and transition to NAV_TO_RACK."""
@@ -459,7 +472,9 @@ class UnknownMissionStateMachine:
             self._search_index += 1
 
         box_id = self._active_command.box_id if self._active_command else ''
+        self._active_command = None
         self._active_rack = None
+        self._verified_qr = None
         return self._transition(
             UnknownMissionState.IDLE,
             f'box_not_found:{box_id}',
@@ -506,7 +521,9 @@ class UnknownMissionStateMachine:
             self._active_command.box_id if self._active_command else ''
         )
         self._completed_missions += 1
+        self._active_command = None
         self._active_rack = None
+        self._verified_qr = None
         return self._transition(
             UnknownMissionState.IDLE,
             f'mission_complete:{box}->rack_{dest}',

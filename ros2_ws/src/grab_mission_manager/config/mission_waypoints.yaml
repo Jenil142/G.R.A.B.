@@ -17,6 +17,26 @@ mission_config:
     x: 9.3
     y: 0.0
     yaw: 0.0
+  search_order:
+    - 'rack_a'
+    - 'rack_b'
+  dropoff_slots:
+    rack_a_dropoff:
+      rack_id: 'A'
+      approach_pose:
+        x: 2.7
+        y: 0.425
+        yaw: 1.5708
+      shelf_height_m: 0.35
+      target_standoff_m: 0.25
+    rack_b_dropoff:
+      rack_id: 'B'
+      approach_pose:
+        x: 2.9375
+        y: -3.375
+        yaw: -1.5708
+      shelf_height_m: 0.35
+      target_standoff_m: 0.25
   racks:
     rack_a:
       expected_qr_rack_id: 'A'

@@ -119,6 +119,9 @@ class ManipulationSkillServer(Node):
         self.require_vacuum_attachment = bool(
             self.declare_parameter('require_vacuum_attachment', True).value
         )
+        self.vacuum_release_timeout_sec = float(
+            self.declare_parameter('vacuum_release_timeout_sec', 2.0).value
+        )
 
         self._geom = ManipulatorGeometry(
             mast_x_m=float(self.declare_parameter('mast_x_m', 0.09392237).value),
@@ -173,6 +176,7 @@ class ManipulationSkillServer(Node):
         self._joint_pos: dict[str, float] = {j: 0.0 for j in MANIPULATOR_JOINTS}
         self._joint_vel: dict[str, float] = {j: 0.0 for j in MANIPULATOR_JOINTS}
         self._vacuum_engaged = False
+        self._using_virtual_vacuum = False
         self._box_attached = False
         self._latest_qr_pose: tuple[PoseStamped, float] | None = None
         self._active_target_xyz: tuple[float, float, float] | None = None
@@ -400,11 +404,15 @@ class ManipulationSkillServer(Node):
             self._vacuum_engaged = bool(enable)
 
         if not self.vacuum_client.wait_for_service(timeout_sec=1.5):
+            with self._state_lock:
+                self._using_virtual_vacuum = True
             self.get_logger().warning(
                 f'/grab/vacuum/set service unavailable; continuing with virtual vacuum={enable}'
             )
             return True
 
+        with self._state_lock:
+            self._using_virtual_vacuum = False
         req = SetBool.Request()
         req.data = bool(enable)
         fut = self.vacuum_client.call_async(req)
@@ -416,6 +424,35 @@ class ManipulationSkillServer(Node):
             return False
         res = fut.result()
         return bool(res is not None and res.success)
+
+    def _wait_for_vacuum_release(
+        self,
+        timeout_sec: float | None = None,
+        poll_period_sec: float = 0.05,
+        sleep_fn=time.sleep,
+        now_fn=time.monotonic,
+    ) -> bool:
+        """Poll /grab/vacuum/attached until False or timeout expires."""
+        with self._state_lock:
+            virtual = self._using_virtual_vacuum
+        if not self.require_vacuum_attachment or virtual:
+            return True
+
+        timeout = (
+            self.vacuum_release_timeout_sec
+            if timeout_sec is None
+            else float(timeout_sec)
+        )
+        deadline = now_fn() + max(0.0, timeout)
+        while True:
+            with self._state_lock:
+                attached = self._box_attached
+            if not attached:
+                return True
+            remaining = deadline - now_fn()
+            if remaining <= 0.0:
+                return False
+            sleep_fn(min(float(poll_period_sec), remaining))
 
     def _resolve_target_box_base_xyz(
         self, goal: PickBox.Goal
@@ -753,11 +790,12 @@ class ManipulationSkillServer(Node):
             ):
                 return _fail('Failed during APPROACH_DROPOFF')
 
-            # 5. Release vacuum
+            # 5. Release vacuum and verify release
             _pub_fb('RELEASE_AT_DROPOFF', 0.88)
             if not self._set_vacuum(False):
                 return _fail('Failed during RELEASE_AT_DROPOFF')
-            time.sleep(0.3)
+            if not self._wait_for_vacuum_release():
+                return _fail('vacuum_release_failed')
 
             # 6. Retract & stow
             _pub_fb('STOW', 0.95)

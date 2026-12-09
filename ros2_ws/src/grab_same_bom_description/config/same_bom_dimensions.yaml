@@ -156,8 +156,10 @@ assumed_limits:
     mu1: 0.01
     mu2: 0.01
   mast_rotation_joint:
-    lower: -3.14159265
-    upper: 3.14159265
+    # Aligns with signed/continuous firmware range ([-360, 32767] deg);
+    # URDF limits cover full signed +/-360 deg (+/-2*pi rad) sweep.
+    lower: -6.2831853
+    upper: 6.2831853
     velocity: 1.5
     effort: 10.0
     damping: 0.2

@@ -45,6 +45,7 @@ from grab_mission_manager.mission_state_machine import (
     extract_qr_candidates,
     normalize_qr_text,
     Pose2D,
+    prune_qr_candidates,
 )
 from grab_mission_manager.rack_qr_sweep import (
     DEFAULT_MAST_SWEEP_ANGLES_RAD,
@@ -79,6 +80,33 @@ import tf2_ros
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 
+DEFAULT_SAVE_MAP_PATH: str = os.path.join(
+    os.path.expanduser('~'),
+    '.grab_robot',
+    'maps',
+    'unknown_warehouse_map',
+)
+
+
+def verify_saved_map_files(
+    map_prefix: str, min_mtime: float
+) -> tuple[bool, str]:
+    """Verify <prefix>.yaml and <prefix>.pgm exist, are non-empty, and are freshly written."""
+    for ext in ('.yaml', '.pgm'):
+        path = f'{map_prefix}{ext}'
+        if not os.path.isfile(path):
+            return False, f'map_file_missing:{ext}'
+        try:
+            st = os.stat(path)
+        except OSError as exc:
+            return False, f'map_file_stat_error:{ext}:{exc}'
+        if st.st_size <= 0:
+            return False, f'map_file_empty:{ext}'
+        if st.st_mtime < float(min_mtime):
+            return False, f'map_file_stale:{ext}'
+    return True, ''
+
+
 class UnknownWarehouseCoordinatorNode(Node):
     """Coordinate SLAM exploration, runtime rack table, QR sweep, pick, and place."""
 
@@ -93,8 +121,11 @@ class UnknownWarehouseCoordinatorNode(Node):
         self.save_map_path = str(
             self.declare_parameter(
                 'save_map_path',
-                '/home/jenil/GRAB-ROBOT/docs/testing/artifacts/unknown_warehouse_map',
+                DEFAULT_SAVE_MAP_PATH,
             ).value
+        )
+        self.vacuum_release_timeout_sec = float(
+            self.declare_parameter('vacuum_release_timeout_sec', 2.0).value
         )
         self.start_in_idle = bool(
             self.declare_parameter('start_in_idle', False).value
@@ -266,9 +297,14 @@ class UnknownWarehouseCoordinatorNode(Node):
         status = (msg.data or '').strip().upper()
         self.get_logger().info(f'Frontier explorer status: {status}')
         if (
-            status == 'EXPLORATION_COMPLETE_MAP_SAVED'
+            status in ('EXPLORATION_COMPLETE_MAP_SAVED', 'EXPLORATION_COMPLETE_MAP_FAILED')
             and self._sm.state == UnknownMissionState.EXPLORING
         ):
+            if status == 'EXPLORATION_COMPLETE_MAP_FAILED':
+                self.get_logger().warning(
+                    'Frontier explorer reported map save failure; '
+                    'running coordinator map_saver_cli with fail-closed verification'
+                )
             self._apply_transition(self._sm.on_exploration_complete())
 
     def _on_rack_table(self, msg: String) -> None:
@@ -313,6 +349,7 @@ class UnknownWarehouseCoordinatorNode(Node):
                 norm_prefix = normalize_qr_text(raw_text.split('|', 1)[0])
                 if norm_prefix and norm_prefix != norm_full:
                     self._qr_candidates[norm_prefix] = (cand, now_mono)
+            prune_qr_candidates(self._qr_candidates, now_mono)
 
     def _on_vacuum_attached(self, msg: Bool) -> None:
         with self._lock:
@@ -345,7 +382,7 @@ class UnknownWarehouseCoordinatorNode(Node):
             return [
                 cand
                 for cand, ts in self._qr_candidates.values()
-                if ts >= since_mono
+                if ts >= since_mono and bool(cand.get('valid', False))
             ]
 
     def _get_fresh_qr_xyz(
@@ -711,53 +748,110 @@ class UnknownWarehouseCoordinatorNode(Node):
         finally:
             self._publish_cmd_vel(0.0, 0.0)
 
-    def _correct_pose_to_approach(self, pose: Pose2D, epoch: int) -> None:
+    def _correct_pose_to_approach(self, pose: Pose2D, epoch: int) -> bool:
         map_pose = self._lookup_map_pose()
         if map_pose is None:
-            return
+            return True
         mx, my, myaw = map_pose
         move_turn, move_dist, final_turn = compute_pose_correction_steps(
             mx, my, myaw, pose.x, pose.y, pose.yaw
         )
         if move_dist > 0.08 and move_dist < 1.2:
-            self._turn_odom_angle(move_turn, epoch=epoch)
+            if not self._turn_odom_angle(move_turn, epoch=epoch):
+                self.get_logger().warning(
+                    'Pose correction initial turn failed; aborting alignment'
+                )
+                return False
             if epoch != self._epoch:
-                return
-            self._drive_odom_distance(move_dist, 0.12, timeout_sec=20.0, epoch=epoch)
+                return False
+            if not self._drive_odom_distance(
+                move_dist, 0.12, timeout_sec=20.0, epoch=epoch
+            ):
+                self.get_logger().warning(
+                    'Pose correction drive failed; aborting alignment'
+                )
+                return False
             if epoch != self._epoch:
-                return
+                return False
             post = self._lookup_map_pose()
             if post is not None:
                 final_turn = shortest_angular_diff(pose.yaw, post[2])
         if abs(final_turn) > 0.06:
-            self._turn_odom_angle(final_turn, epoch=epoch)
+            if not self._turn_odom_angle(final_turn, epoch=epoch):
+                self.get_logger().warning(
+                    'Pose correction final turn failed; aborting alignment'
+                )
+                return False
+        return True
 
     def _saving_map_worker(self, epoch: int) -> None:
         yaml_path = f'{self.save_map_path}.yaml'
         pgm_path = f'{self.save_map_path}.pgm'
-        if not (os.path.isfile(yaml_path) and os.path.isfile(pgm_path)):
-            os.makedirs(os.path.dirname(self.save_map_path) or '.', exist_ok=True)
-            self.get_logger().info(
-                f'Map files missing at {self.save_map_path}; invoking map_saver_cli'
+        parent_dir = os.path.dirname(self.save_map_path) or '.'
+        try:
+            os.makedirs(parent_dir, exist_ok=True)
+        except OSError as exc:
+            self.get_logger().error(
+                f'Failed to create map directory {parent_dir!r}: {exc}'
             )
-            try:
-                subprocess.run(
-                    [
-                        'ros2',
-                        'run',
-                        'nav2_map_server',
-                        'map_saver_cli',
-                        '-f',
-                        self.save_map_path,
-                        '--ros-args',
-                        '-p',
-                        'map_subscribe_transient_local:=true',
-                    ],
-                    timeout=30.0,
-                    check=False,
-                )
-            except Exception as exc:
-                self.get_logger().warning(f'map_saver_cli fallback failed: {exc}')
+            self._post_worker_result(
+                epoch, lambda: self._fail_step(epoch, 'map_save_dir_error')
+            )
+            return
+
+        save_start_wall = time.time()
+        self.get_logger().info(
+            f'Saving map to {self.save_map_path} via map_saver_cli'
+        )
+        try:
+            proc = subprocess.run(
+                [
+                    'ros2',
+                    'run',
+                    'nav2_map_server',
+                    'map_saver_cli',
+                    '-f',
+                    self.save_map_path,
+                    '--ros-args',
+                    '-p',
+                    'map_subscribe_transient_local:=true',
+                ],
+                timeout=30.0,
+                check=False,
+            )
+        except Exception as exc:
+            self.get_logger().error(f'map_saver_cli invocation failed: {exc}')
+            self._post_worker_result(
+                epoch, lambda: self._fail_step(epoch, 'map_saver_cli_exception')
+            )
+            return
+
+        if epoch != self._epoch or not rclpy.ok():
+            return
+
+        if proc.returncode != 0:
+            self.get_logger().error(
+                f'map_saver_cli exited with non-zero code {proc.returncode}'
+            )
+            self._post_worker_result(
+                epoch,
+                lambda: self._fail_step(
+                    epoch, f'map_saver_cli_rc_{proc.returncode}'
+                ),
+            )
+            return
+
+        files_ok, verify_err = verify_saved_map_files(
+            self.save_map_path, min_mtime=save_start_wall - 1.0
+        )
+        if not files_ok:
+            self.get_logger().error(
+                f'Map file verification failed for {self.save_map_path}: {verify_err}'
+            )
+            self._post_worker_result(
+                epoch, lambda: self._fail_step(epoch, verify_err)
+            )
+            return
 
         if self.finalize_racks_client.wait_for_service(timeout_sec=5.0):
             fin_ev = threading.Event()
@@ -826,9 +920,23 @@ class UnknownWarehouseCoordinatorNode(Node):
         if epoch != self._epoch:
             return
         if not ok:
-            self.get_logger().warning(
-                f'Return-to-start nav ended with {err}; entering IDLE anyway'
+            reason = err or 'return_to_start_failed'
+            self.get_logger().error(
+                f'Return-to-start nav failed ({reason}); NOT entering IDLE'
             )
+
+            def _handle_return_failed() -> None:
+                if epoch != self._epoch:
+                    return
+                self._cancel_active_goals()
+                self._publish_cmd_vel(0.0, 0.0)
+                self._epoch += 1
+                self._apply_transition(
+                    self._sm.on_return_to_start_failed(reason)
+                )
+
+            self._post_worker_result(epoch, _handle_return_failed)
+            return
         self._post_worker_result(
             epoch, lambda: self._apply_transition(self._sm.on_returned_to_start())
         )
@@ -869,7 +977,13 @@ class UnknownWarehouseCoordinatorNode(Node):
                 epoch, lambda: self._fail_step(epoch, 'missing_align_rack')
             )
             return
-        self._correct_pose_to_approach(rack.primary_approach.to_pose2d(), epoch)
+        if not self._correct_pose_to_approach(rack.primary_approach.to_pose2d(), epoch):
+            if epoch != self._epoch:
+                return
+            self._post_worker_result(
+                epoch, lambda: self._fail_step(epoch, 'pose_correction_failed')
+            )
+            return
         if epoch != self._epoch:
             return
 
@@ -925,6 +1039,19 @@ class UnknownWarehouseCoordinatorNode(Node):
         )
         if epoch != self._epoch:
             return
+        if result.move_failed or result.status == 'MOVE_FAILED':
+            reason = result.reason or 'manipulator_move_failed'
+            self.get_logger().error(
+                f'QR sweep on rack {rack.name} failed due to manipulator error: {reason}'
+            )
+            self._post_worker_result(
+                epoch, lambda: self._fail_step(epoch, reason)
+            )
+            return
+        if result.restore_failed:
+            self.get_logger().warning(
+                f'QR sweep on rack {rack.name} failed to restore manipulator pose'
+            )
         if result.found and result.matched_record is not None:
             self._matched_record = result.matched_record
             self._post_worker_result(
@@ -1201,7 +1328,13 @@ class UnknownWarehouseCoordinatorNode(Node):
             )
             return
 
-        self._correct_pose_to_approach(dest.primary_approach.to_pose2d(), epoch)
+        if not self._correct_pose_to_approach(dest.primary_approach.to_pose2d(), epoch):
+            if epoch != self._epoch:
+                return
+            self._post_worker_result(
+                epoch, lambda: self._fail_step(epoch, 'place_pose_correction_failed')
+            )
+            return
         if epoch != self._epoch:
             return
 
@@ -1252,15 +1385,22 @@ class UnknownWarehouseCoordinatorNode(Node):
             self._post_worker_result(epoch, lambda: self._fail_step(epoch, reason))
             return
 
-        # Verify vacuum release
-        time.sleep(0.3)
-        with self._lock:
-            still_attached = self._box_attached
-        if still_attached:
-            self._post_worker_result(
-                epoch, lambda: self._fail_step(epoch, 'vacuum_release_unverified')
-            )
-            return
+        # Verify vacuum release (poll up to vacuum_release_timeout_sec)
+        release_deadline = time.monotonic() + max(0.0, self.vacuum_release_timeout_sec)
+        while True:
+            if epoch != self._epoch or not rclpy.ok():
+                return
+            with self._lock:
+                still_attached = self._box_attached
+            if not still_attached:
+                break
+            remaining = release_deadline - time.monotonic()
+            if remaining <= 0.0:
+                self._post_worker_result(
+                    epoch, lambda: self._fail_step(epoch, 'vacuum_release_unverified')
+                )
+                return
+            time.sleep(min(0.05, remaining))
 
         # Back out cleanly and return to IDLE
         self._drive_odom_distance(-0.45, -0.10, timeout_sec=20.0, epoch=epoch)

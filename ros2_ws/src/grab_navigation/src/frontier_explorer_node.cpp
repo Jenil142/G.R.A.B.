@@ -911,22 +911,41 @@ private:
   void finish_exploration()
   {
     publish_cmd_vel(0.0, 0.0);
+    bool map_ok = true;
     if (!cfg_.save_map_path.empty()) {
       const std::string yaml_file = cfg_.save_map_path + ".yaml";
       const std::string pgm_file = cfg_.save_map_path + ".pgm";
-      const bool yaml_ok = std::filesystem::exists(yaml_file);
-      const bool pgm_ok = std::filesystem::exists(pgm_file);
+      std::error_code yaml_ec;
+      std::error_code pgm_ec;
+      const bool yaml_ok =
+        std::filesystem::is_regular_file(yaml_file, yaml_ec) &&
+        !yaml_ec &&
+        std::filesystem::file_size(yaml_file, yaml_ec) > 0 &&
+        !yaml_ec;
+      const bool pgm_ok =
+        std::filesystem::is_regular_file(pgm_file, pgm_ec) &&
+        !pgm_ec &&
+        std::filesystem::file_size(pgm_file, pgm_ec) > 0 &&
+        !pgm_ec;
+      map_ok = yaml_ok && pgm_ok;
       RCLCPP_INFO(
         get_logger(),
         "Map files verification: yaml=%s (%s), pgm=%s (%s)",
         yaml_file.c_str(),
-        yaml_ok ? "OK" : "MISSING",
+        yaml_ok ? "OK" : "MISSING_OR_EMPTY",
         pgm_file.c_str(),
-        pgm_ok ? "OK" : "MISSING");
+        pgm_ok ? "OK" : "MISSING_OR_EMPTY");
     }
 
-    publish_status("EXPLORATION_COMPLETE_MAP_SAVED");
-    RCLCPP_INFO(get_logger(), "EXPLORATION_COMPLETE_MAP_SAVED");
+    if (map_ok) {
+      publish_status("EXPLORATION_COMPLETE_MAP_SAVED");
+      RCLCPP_INFO(get_logger(), "EXPLORATION_COMPLETE_MAP_SAVED");
+    } else {
+      publish_status("EXPLORATION_COMPLETE_MAP_FAILED");
+      RCLCPP_ERROR(
+        get_logger(),
+        "EXPLORATION_COMPLETE_MAP_FAILED: required .yaml/.pgm map files missing or empty");
+    }
     save_substate_ = SaveSubstate::kDone;
     state_ = ExplorerState::kComplete;
     timer_->cancel();

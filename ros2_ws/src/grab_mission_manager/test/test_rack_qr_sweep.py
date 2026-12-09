@@ -167,3 +167,110 @@ def test_sweep_reports_not_found_after_full_pass() -> None:
     assert len(moves) == 7
     assert abs(moves[-1][0] - 0.0) < 1e-6
     assert abs(moves[-1][1] - 0.0) < 1e-6
+
+
+def test_qr_matches_target_rejects_invalid_and_sweep_ignores_invalid() -> None:
+    """Reject valid=False in qr_matches_target and during sweep candidate filtering."""
+    assert qr_matches_target('BOX-C-005', 'BOX-C-005', valid=False) is False
+    assert qr_matches_target('BOX-C-005', 'BOX-C-005', valid=True) is True
+
+    geom = ManipulatorGeometry()
+    clock = [0.0]
+
+    def fake_move(_mast: float, _lift: float, _dur: float) -> bool:
+        clock[0] += 0.5
+        return True
+
+    def fake_sleep(dt: float) -> None:
+        clock[0] += dt
+
+    def fake_candidates(_since: float) -> list[dict]:
+        return [{
+            'raw_text': 'BOX-C-005',
+            'valid': False,
+            'lateral_offset_m': 0.0,
+            'vertical_offset_m': 0.0,
+            'distance_m': 0.7,
+        }]
+
+    result = execute_rack_qr_sweep(
+        rack_name='C',
+        target_box_id='BOX-C-005',
+        geom=geom,
+        base_mast_rad=0.0,
+        move_manipulator=fake_move,
+        get_fresh_candidates=fake_candidates,
+        shelf_heights_m=(0.41,),
+        mast_angles_rad=(0.0,),
+        dwell_sec=0.1,
+        poll_period_sec=0.05,
+        sleep_fn=fake_sleep,
+        now_fn=lambda: clock[0],
+    )
+    assert result.found is False
+    assert result.status == 'NOT_FOUND'
+    assert result.scanned_qrs == ()
+
+
+def test_sweep_aborts_with_move_failed_instead_of_not_found() -> None:
+    """Abort sweep immediately with MOVE_FAILED when manipulator move fails."""
+    geom = ManipulatorGeometry()
+    calls = [0]
+    clock = [0.0]
+
+    def failing_move(_mast: float, _lift: float, _dur: float) -> bool:
+        calls[0] += 1
+        clock[0] += 0.5
+        return calls[0] != 2
+
+    result = execute_rack_qr_sweep(
+        rack_name='C',
+        target_box_id='BOX-C-005',
+        geom=geom,
+        base_mast_rad=0.0,
+        move_manipulator=failing_move,
+        get_fresh_candidates=lambda _s: [],
+        shelf_heights_m=(0.41, 0.56),
+        mast_angles_rad=(0.0, -0.45, 0.45),
+        dwell_sec=0.1,
+        poll_period_sec=0.05,
+        sleep_fn=lambda dt: clock.__setitem__(0, clock[0] + dt),
+        now_fn=lambda: clock[0],
+    )
+    assert result.found is False
+    assert result.status == 'MOVE_FAILED'
+    assert result.move_failed is True
+    assert result.reason == 'manipulator_move_failed'
+    assert result.steps_executed == 2
+    assert calls[0] == 2
+
+
+def test_sweep_records_restore_failure() -> None:
+    """Record restore_failed=True when final home/forward restore move fails."""
+    geom = ManipulatorGeometry()
+    calls = [0]
+    clock = [0.0]
+
+    def restore_failing_move(_mast: float, _lift: float, _dur: float) -> bool:
+        calls[0] += 1
+        clock[0] += 0.5
+        # 2 sweep poses succeed, 3rd call (final restore) fails
+        return calls[0] <= 2
+
+    result = execute_rack_qr_sweep(
+        rack_name='A',
+        target_box_id='BOX-MISSING',
+        geom=geom,
+        base_mast_rad=0.0,
+        move_manipulator=restore_failing_move,
+        get_fresh_candidates=lambda _s: [],
+        shelf_heights_m=(0.41,),
+        mast_angles_rad=(0.0, -0.45),
+        dwell_sec=0.1,
+        poll_period_sec=0.05,
+        sleep_fn=lambda dt: clock.__setitem__(0, clock[0] + dt),
+        now_fn=lambda: clock[0],
+    )
+    assert result.status == 'NOT_FOUND'
+    assert result.move_failed is False
+    assert result.restore_failed is True
