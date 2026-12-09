@@ -2,11 +2,13 @@
 
 #include <cstdint>
 
+#include "slide_relay.h"
+
 /**
  * Non-blocking manipulator and vacuum actuator controller:
  *  - Mast rotation stepper (TB6600 STEP/DIR)
  *  - Lift carriage stepper (TB6600 STEP/DIR)
- *  - Suction slide dual servos (TD-8120MG on 50 Hz 16-bit LEDC)
+ *  - Suction slide DC gear motor (25GA-370 12V 60 RPM via 2x SPDT relays)
  *  - Vacuum pump MOSFET (IRF520 digital output)
  */
 class ManipulatorControl {
@@ -24,10 +26,10 @@ public:
 
     int16_t getMastTargetDeg() const { return _mast.targetUnit; }
     int16_t getLiftTargetMm() const { return _lift.targetUnit; }
-    int16_t getSlideTargetMm() const { return _slideTargetMm; }
+    int16_t getSlideTargetMm() const { return _slide.getTargetMm(); }
     int16_t getMastCurrentDeg() const;
     int16_t getLiftCurrentMm() const;
-    int16_t getSlideCurrentMm() const { return _slideTargetMm; }
+    int16_t getSlideCurrentMm() const { return _slide.getCurrentMm(); }
     bool isVacuumOn() const { return _vacuumOn; }
 
 private:
@@ -52,10 +54,10 @@ private:
     static void _updateAxis(StepperAxis& axis, uint32_t nowUs);
     static void _stopAxis(StepperAxis& axis);
     static int16_t _stepsToUnit(const StepperAxis& axis);
-    static void _writeServoUs(uint8_t pin, uint8_t channel, uint32_t pulseUs);
+    static void _applySlideRelays(const grab_fw::SlideRelayOutputs& out);
 
     StepperAxis _mast;
     StepperAxis _lift;
-    int16_t _slideTargetMm;
+    grab_fw::SlideRelayController _slide;
     bool _vacuumOn;
 };

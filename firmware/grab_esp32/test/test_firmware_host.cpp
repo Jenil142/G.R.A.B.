@@ -8,6 +8,7 @@
 #include "SerialCommand.h"
 #include "config.h"
 #include "pid.h"
+#include "slide_relay.h"
 #include "watchdog.h"
 
 namespace {
@@ -44,8 +45,8 @@ void testConfigConstantsAndPins() {
         grab_fw::PIN_MAST_DIR,
         grab_fw::PIN_LIFT_STEP,
         grab_fw::PIN_LIFT_DIR,
-        grab_fw::PIN_SLIDE_SERVO_L,
-        grab_fw::PIN_SLIDE_SERVO_R,
+        grab_fw::PIN_SLIDE_RELAY_EXTEND,
+        grab_fw::PIN_SLIDE_RELAY_RETRACT,
         grab_fw::PIN_VACUUM_MOSFET,
     };
     std::set<uint8_t> pinSet;
@@ -58,8 +59,6 @@ void testConfigConstantsAndPins() {
         grab_fw::LEDC_CH_LEFT_LPWM,
         grab_fw::LEDC_CH_RIGHT_RPWM,
         grab_fw::LEDC_CH_RIGHT_LPWM,
-        grab_fw::LEDC_CH_SLIDE_L,
-        grab_fw::LEDC_CH_SLIDE_R,
     };
     std::set<uint8_t> chSet;
     for (uint8_t ch : usedChannels) {
@@ -348,6 +347,94 @@ void testHostWatchdogStopsDriveAndManipulator() {
     assert(!wd.checkTimeout(4000));
 }
 
+void testSlideRelayControllerActiveLowAndTimedMotion() {
+    grab_fw::SlideRelayController ctrl;
+    ctrl.reset(1000U, 0.0f);
+
+    // 1. Active-low outputs: both OFF on boot (HIGH = OFF, LOW = ON)
+    grab_fw::SlideRelayOutputs out = ctrl.outputs();
+    assert(!out.extendOn && !out.retractOn);
+    assert(out.extendPinHigh && out.retractPinHigh);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::Idle);
+    assert(ctrl.getCurrentMm() == 0);
+
+    // 2. Timed position integration at 40 mm/s: 0 -> 120 mm takes 3.0 s (3000 ms)
+    ctrl.setTargetMm(120);
+    out = ctrl.update(1000U);
+    assert(out.extendOn && !out.retractOn);
+    assert(!out.extendPinHigh && out.retractPinHigh);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::Extending);
+
+    // Halfway at +1500 ms -> 60 mm
+    out = ctrl.update(2500U);
+    assert(ctrl.getCurrentMm() == 60);
+    assert(out.extendOn && !out.retractOn);
+
+    // At +3000 ms -> 120 mm, stops automatically with both relays OFF
+    out = ctrl.update(4000U);
+    assert(ctrl.getCurrentMm() == 120);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::Idle);
+    assert(!out.extendOn && !out.retractOn);
+    assert(out.extendPinHigh && out.retractPinHigh);
+}
+
+void testSlideRelayBreakBeforeMakeDeadtimeAndEstop() {
+    grab_fw::SlideRelayController ctrl;
+    ctrl.reset(0U, 0.0f);
+
+    // Start extending toward 120 mm
+    ctrl.setTargetMm(120);
+    grab_fw::SlideRelayOutputs out = ctrl.update(0U);
+    assert(out.extendOn && !out.retractOn);
+
+    // Advance 1000 ms -> 40 mm while extending
+    out = ctrl.update(1000U);
+    assert(ctrl.getCurrentMm() == 40);
+    assert(out.extendOn && !out.retractOn);
+
+    // Reverse immediately to 0 mm -> MUST enter 50 ms break-before-make dead-time
+    ctrl.setTargetMm(0);
+    out = ctrl.update(1000U);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::DeadTime);
+    assert(!out.extendOn && !out.retractOn);
+    assert(out.extendPinHigh && out.retractPinHigh);
+
+    // Still inside 50 ms dead-time at +25 ms and +49 ms: both relays OFF, position frozen
+    out = ctrl.update(1025U);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::DeadTime);
+    assert(!out.extendOn && !out.retractOn);
+    assert(ctrl.getCurrentMm() == 40);
+
+    out = ctrl.update(1049U);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::DeadTime);
+    assert(!out.extendOn && !out.retractOn);
+
+    // At +50 ms dead-time expires -> retract relay energizes alone
+    out = ctrl.update(1050U);
+    assert(ctrl.getState() == grab_fw::SlideRelayState::Retracting);
+    assert(!out.extendOn && out.retractOn);
+    assert(out.extendPinHigh && !out.retractPinHigh);
+
+    // Retract for 500 ms -> 40 - 20 = 20 mm
+    out = ctrl.update(1550U);
+    assert(ctrl.getCurrentMm() == 20);
+    assert(!out.extendOn && out.retractOn);
+
+    // Emergency stop turns both relays OFF immediately and snaps target to current mm
+    ctrl.emergencyStop(1550U);
+    out = ctrl.outputs();
+    assert(ctrl.getState() == grab_fw::SlideRelayState::Idle);
+    assert(!out.extendOn && !out.retractOn);
+    assert(out.extendPinHigh && out.retractPinHigh);
+    assert(ctrl.getCurrentMm() == 20);
+    assert(ctrl.getTargetMm() == 20);
+
+    // Subsequent update remains stopped
+    out = ctrl.update(2000U);
+    assert(!out.extendOn && !out.retractOn);
+    assert(ctrl.getCurrentMm() == 20);
+}
+
 }  // namespace
 
 int main() {
@@ -362,6 +449,8 @@ int main() {
     RUN_TEST(testParseRejectsInvalidLines);
     RUN_TEST(testCommandRangeValidationRejectsOverflow);
     RUN_TEST(testHostWatchdogStopsDriveAndManipulator);
+    RUN_TEST(testSlideRelayControllerActiveLowAndTimedMotion);
+    RUN_TEST(testSlideRelayBreakBeforeMakeDeadtimeAndEstop);
 
     std::printf("All %d host firmware tests passed.\n", gTestsRun);
     return 0;

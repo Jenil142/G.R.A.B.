@@ -401,22 +401,20 @@ collision_monitor:
     source_timeout: 1.0
     base_shift_correction: true
     stop_pub_timeout: 2.0
-    polygons: ["PolygonStop", "PolygonSlow", "FootprintApproach"]
+    polygons: ["PolygonStop", "PolygonSlowdown", "FootprintApproach"]
     PolygonStop:
       type: "polygon"
       points: "[[0.38, 0.16], [0.38, -0.16], [0.26, -0.16], [0.26, 0.16]]"
-      action_type: "limit"
-      linear_limit: 0.0
-      angular_limit: 1.5
+      action_type: "stop"
       min_points: 3
       visualize: true
       polygon_pub_topic: "polygon_stop"
       enabled: true
-    PolygonSlow:
+    PolygonSlowdown:
       type: "polygon"
-      points: "[[0.55, 0.18], [0.55, -0.18], [0.26, -0.18], [0.26, 0.18]]"
+      points: "[[0.75, 0.22], [0.75, -0.22], [0.26, -0.22], [0.26, 0.22]]"
       action_type: "slowdown"
-      slowdown_ratio: 0.50
+      slowdown_ratio: 0.4
       min_points: 3
       visualize: true
       polygon_pub_topic: "polygon_slowdown"

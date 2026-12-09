@@ -121,15 +121,24 @@ def test_nav2_params_yaml() -> None:
     assert cm['semantic_obstacles']['topic'] == '/semantic_obstacles'
     assert cm['semantic_obstacles']['enabled'] is True
     assert 'PolygonStop' in cm['polygons']
-    assert 'PolygonSlow' in cm['polygons']
+    assert 'PolygonSlowdown' in cm['polygons']
     assert 'FootprintApproach' in cm['polygons']
-    assert cm['PolygonStop']['action_type'] == 'limit'
-    assert abs(cm['PolygonStop']['linear_limit']) < 1e-6
-    assert cm['PolygonStop']['angular_limit'] > 0.0
-    assert cm['PolygonSlow']['action_type'] == 'slowdown'
-    assert abs(cm['PolygonSlow']['slowdown_ratio'] - 0.50) < 1e-6
-    assert cm['PolygonSlow']['min_points'] == 3
-    assert cm['PolygonSlow']['visualize'] is True
+    assert cm['PolygonStop']['action_type'] == 'stop'
+    assert cm['PolygonStop']['min_points'] == 3
+    assert cm['PolygonStop']['visualize'] is True
+    assert cm['PolygonStop']['enabled'] is True
+    stop_pts = ast.literal_eval(cm['PolygonStop']['points'])
+    assert len(stop_pts) >= 4
+    assert abs(max(p[0] for p in stop_pts) - 0.38) < 1e-6
+    assert cm['PolygonSlowdown']['action_type'] == 'slowdown'
+    assert abs(cm['PolygonSlowdown']['slowdown_ratio'] - 0.4) < 1e-6
+    assert cm['PolygonSlowdown']['min_points'] == 3
+    assert cm['PolygonSlowdown']['visualize'] is True
+    assert cm['PolygonSlowdown']['enabled'] is True
+    slow_pts = ast.literal_eval(cm['PolygonSlowdown']['points'])
+    assert len(slow_pts) >= 4
+    assert abs(max(p[0] for p in slow_pts) - 0.75) < 1e-6
+    assert max(p[0] for p in slow_pts) > max(p[0] for p in stop_pts)
     assert cm['FootprintApproach']['min_points'] == 3
     assert cm['FootprintApproach']['visualize'] is True
 

@@ -4,7 +4,6 @@
 #include <cmath>
 
 #include "config.h"
-#include "ledc_compat.h"
 
 ManipulatorControl::ManipulatorControl()
     : _mast{
@@ -35,23 +34,31 @@ ManipulatorControl::ManipulatorControl()
           0,
           false,
       },
-      _slideTargetMm(0),
+      _slide(grab_fw::SLIDE_MIN_MM,
+             grab_fw::SLIDE_MAX_MM,
+             grab_fw::SLIDE_MM_PER_SEC,
+             grab_fw::SLIDE_POS_TOLERANCE_MM,
+             grab_fw::SLIDE_RELAY_DEADTIME_MS,
+             grab_fw::SLIDE_RELAY_ACTIVE_LOW),
       _vacuumOn(false) {}
 
 void ManipulatorControl::begin() {
     _initAxis(_mast);
     _initAxis(_lift);
 
-    grab_fw::ledcSetupPin(grab_fw::PIN_SLIDE_SERVO_L, grab_fw::LEDC_CH_SLIDE_L,
-                          grab_fw::SERVO_PWM_FREQ_HZ, grab_fw::SERVO_PWM_RES_BITS);
-    grab_fw::ledcSetupPin(grab_fw::PIN_SLIDE_SERVO_R, grab_fw::LEDC_CH_SLIDE_R,
-                          grab_fw::SERVO_PWM_FREQ_HZ, grab_fw::SERVO_PWM_RES_BITS);
+    // Pre-drive OFF state before pinMode(OUTPUT) so active-low relays never glitch ON at boot.
+    constexpr uint8_t kRelayOff = grab_fw::SLIDE_RELAY_ACTIVE_LOW ? HIGH : LOW;
+    digitalWrite(grab_fw::PIN_SLIDE_RELAY_EXTEND, kRelayOff);
+    digitalWrite(grab_fw::PIN_SLIDE_RELAY_RETRACT, kRelayOff);
+    pinMode(grab_fw::PIN_SLIDE_RELAY_EXTEND, OUTPUT);
+    pinMode(grab_fw::PIN_SLIDE_RELAY_RETRACT, OUTPUT);
+    _slide.reset(millis(), static_cast<float>(grab_fw::SLIDE_MIN_MM));
+    _applySlideRelays(_slide.outputs());
 
     pinMode(grab_fw::PIN_VACUUM_MOSFET, OUTPUT);
     setVacuum(false);
-    setSlideMm(grab_fw::SLIDE_MIN_MM);
 
-    Serial.println("[Manipulator] Mast/Lift TB6600, Slide servos, and Vacuum MOSFET initialized.");
+    Serial.println("[Manipulator] Mast/Lift TB6600, Slide 25GA-370 relays, and Vacuum MOSFET initialized.");
 }
 
 void ManipulatorControl::home() {
@@ -70,23 +77,8 @@ void ManipulatorControl::setLiftMm(int16_t mm) {
 }
 
 void ManipulatorControl::setSlideMm(int16_t mm) {
-    const int16_t clamped = _clampInt16(mm, grab_fw::SLIDE_MIN_MM, grab_fw::SLIDE_MAX_MM);
-    _slideTargetMm = clamped;
-
-    const float spanMm = static_cast<float>(grab_fw::SLIDE_MAX_MM - grab_fw::SLIDE_MIN_MM);
-    const float ratio = (spanMm > 0.0f)
-                            ? (static_cast<float>(clamped - grab_fw::SLIDE_MIN_MM) / spanMm)
-                            : 0.0f;
-    const float spanUs = static_cast<float>(grab_fw::SERVO_MAX_US - grab_fw::SERVO_MIN_US);
-    const uint32_t pulseL =
-        grab_fw::SERVO_MIN_US + static_cast<uint32_t>(lroundf(ratio * spanUs));
-    const uint32_t pulseR =
-        grab_fw::SLIDE_SERVO_R_INVERTED
-            ? (grab_fw::SERVO_MAX_US - (pulseL - grab_fw::SERVO_MIN_US))
-            : pulseL;
-
-    _writeServoUs(grab_fw::PIN_SLIDE_SERVO_L, grab_fw::LEDC_CH_SLIDE_L, pulseL);
-    _writeServoUs(grab_fw::PIN_SLIDE_SERVO_R, grab_fw::LEDC_CH_SLIDE_R, pulseR);
+    _slide.setTargetMm(mm);
+    _applySlideRelays(_slide.update(millis()));
 }
 
 void ManipulatorControl::setVacuum(bool enable) {
@@ -97,6 +89,8 @@ void ManipulatorControl::setVacuum(bool enable) {
 void ManipulatorControl::emergencyStop() {
     _stopAxis(_mast);
     _stopAxis(_lift);
+    _slide.emergencyStop(millis());
+    _applySlideRelays(_slide.outputs());
     setVacuum(false);
 }
 
@@ -104,6 +98,7 @@ void ManipulatorControl::update() {
     const uint32_t nowUs = micros();
     _updateAxis(_mast, nowUs);
     _updateAxis(_lift, nowUs);
+    _applySlideRelays(_slide.update(millis()));
 }
 
 int16_t ManipulatorControl::getMastCurrentDeg() const {
@@ -193,14 +188,7 @@ int16_t ManipulatorControl::_stepsToUnit(const StepperAxis& axis) {
         lroundf(static_cast<float>(axis.currentSteps) / axis.stepsPerUnit));
 }
 
-void ManipulatorControl::_writeServoUs(uint8_t pin, uint8_t channel, uint32_t pulseUs) {
-    constexpr uint32_t kPeriodUs = 1000000UL / grab_fw::SERVO_PWM_FREQ_HZ;
-    constexpr uint32_t kMaxDuty = (1UL << grab_fw::SERVO_PWM_RES_BITS) - 1UL;
-    uint32_t duty = static_cast<uint32_t>(
-        lroundf((static_cast<float>(pulseUs) * static_cast<float>(kMaxDuty + 1UL)) /
-                static_cast<float>(kPeriodUs)));
-    if (duty > kMaxDuty) {
-        duty = kMaxDuty;
-    }
-    grab_fw::ledcWriteDuty(pin, channel, duty);
+void ManipulatorControl::_applySlideRelays(const grab_fw::SlideRelayOutputs& out) {
+    digitalWrite(grab_fw::PIN_SLIDE_RELAY_EXTEND, out.extendPinHigh ? HIGH : LOW);
+    digitalWrite(grab_fw::PIN_SLIDE_RELAY_RETRACT, out.retractPinHigh ? HIGH : LOW);
 }

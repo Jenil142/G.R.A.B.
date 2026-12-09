@@ -32,6 +32,7 @@ from grab_perception.qr_decoder import (
     is_pyzbar_available,
     normalize_rack_id,
     parse_qr_payload,
+    preprocess_qr_adaptive,
     QrDetection,
     select_primary_detection,
     select_target_detection,
@@ -283,3 +284,51 @@ def test_decode_qr_frame_survives_opencv_error():
 
     blank = np.full((120, 120, 3), 255, dtype=np.uint8)
     assert decode_qr_frame(blank, backend='opencv', detector=_BrokenDetector()) == []
+
+
+def test_adaptive_qr_preprocessing_low_contrast_and_shadow() -> None:
+    """Verify CLAHE + adaptive Gaussian threshold fallback decodes shadowed low-contrast QRs."""
+    clean = _make_qr_frame('BOX-B042', width=640, height=480, qr_size_px=200)
+    gray = cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+    # Compress contrast and overlay a steep diagonal shelf shadow / glare gradient.
+    yy, xx = np.mgrid[0:480, 0:640].astype(np.float32)
+    shadow = 22.0 + 180.0 * (0.65 * (xx / 640.0) + 0.35 * (yy / 480.0))
+    degraded_gray = np.clip(shadow + (gray - 127.5) * 0.12, 0.0, 255.0).astype(np.uint8)
+    degraded_bgr = cv2.cvtColor(degraded_gray, cv2.COLOR_GRAY2BGR)
+
+    clahe, adaptive = preprocess_qr_adaptive(degraded_bgr)
+    assert clahe.shape == degraded_gray.shape and clahe.dtype == np.uint8
+    assert adaptive.shape == degraded_gray.shape and adaptive.dtype == np.uint8
+    assert set(np.unique(adaptive)).issubset({0, 255})
+
+    # Both preprocessed fallback passes should independently decode the shadowed QR.
+    assert decode_qr_frame(clahe, backend='opencv')[0].raw_text == 'BOX-B042'
+    assert decode_qr_frame(adaptive, backend='opencv')[0].raw_text == 'BOX-B042'
+
+    # Also verify fallback passes execute when primary pass returns empty.
+    real_det = cv2.QRCodeDetector()
+    calls = {'n': 0}
+
+    class _FallbackOnlyDetector:
+
+        def detectAndDecodeMulti(self, img):
+            calls['n'] += 1
+            if calls['n'] <= 2:
+                return False, (), None, None
+            return real_det.detectAndDecodeMulti(img)
+
+        def detectAndDecode(self, img):
+            if calls['n'] <= 2:
+                return '', None, None
+            return real_det.detectAndDecode(img)
+
+    dets = decode_qr_frame(
+        degraded_bgr, backend='opencv', detector=_FallbackOnlyDetector()
+    )
+    assert calls['n'] >= 3
+    assert len(dets) == 1
+    assert dets[0].raw_text == 'BOX-B042'
+    assert dets[0].valid is True
+    assert dets[0].rack_id == 'B'
+    assert dets[0].box_number == 42

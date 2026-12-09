@@ -74,19 +74,19 @@ constexpr uint32_t LIFT_STEP_INTERVAL_US = 250U;
 
 constexpr uint32_t STEP_PULSE_WIDTH_US = 10U;  // TB6600 requires >= 2.2 us pulse width
 
-// ---- Suction Slide Servos (2x TD-8120MG on 50 Hz 16-bit LEDC) ----
-constexpr uint8_t PIN_SLIDE_SERVO_L = 16;
-constexpr uint8_t PIN_SLIDE_SERVO_R = 17;
-constexpr uint8_t LEDC_CH_SLIDE_L = 4;
-constexpr uint8_t LEDC_CH_SLIDE_R = 5;
-constexpr uint32_t SERVO_PWM_FREQ_HZ = 50;
-constexpr uint8_t SERVO_PWM_RES_BITS = 16;
-constexpr uint32_t SERVO_MIN_US = 1000;
-constexpr uint32_t SERVO_MAX_US = 2000;
+// ---- Suction Slide DC Gear Motor (25GA-370 12V 60 RPM via 2x SPDT Relays) ----
+// Two channels of a 4-relay optocoupler module wired as an SPDT H-bridge:
+//   NC -> GND, NO -> +12V, COM_EXTEND -> Motor+, COM_RETRACT -> Motor-.
+// Standard optocoupler boards are active-low (LOW = ON, HIGH = OFF).
+// Break-before-make dead-time ensures both relays are NEVER energized together.
+constexpr uint8_t PIN_SLIDE_RELAY_EXTEND = 16;
+constexpr uint8_t PIN_SLIDE_RELAY_RETRACT = 17;
+constexpr bool SLIDE_RELAY_ACTIVE_LOW = true;
+constexpr uint32_t SLIDE_RELAY_DEADTIME_MS = 50U;
+constexpr float SLIDE_MM_PER_SEC = 40.0f;
+constexpr float SLIDE_POS_TOLERANCE_MM = 1.5f;
 constexpr int16_t SLIDE_MIN_MM = 0;
 constexpr int16_t SLIDE_MAX_MM = 165;
-// Set true if right slide servo is mechanically mirrored on the carriage.
-constexpr bool SLIDE_SERVO_R_INVERTED = false;
 
 // ---- Vacuum Pump MOSFET (IRF520) ----
 constexpr uint8_t PIN_VACUUM_MOSFET = 23;

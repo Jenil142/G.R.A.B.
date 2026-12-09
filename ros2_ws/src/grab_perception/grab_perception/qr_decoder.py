@@ -253,23 +253,48 @@ def _build_detection(
     )
 
 
-def _decode_opencv(
-    bgr_image: np.ndarray,
+def _to_grayscale(image: np.ndarray) -> np.ndarray:
+    """Convert a BGR/BGRA image to uint8 grayscale, or return a 2D image as-is."""
+    if image.ndim == 2:
+        return image
+    if image.shape[2] == 4:
+        return cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+
+def preprocess_qr_adaptive(image: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Generate (clahe_gray, adaptive_thresh) fallback images for glare/shadow recovery."""
+    gray = _to_grayscale(image)
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
+    # Size Gaussian window (~15% of short edge, odd >= 15) so QR finder patterns stay solid.
+    block_size = max(15, int(min(gray.shape[:2]) * 0.15) | 1)
+    adaptive = cv2.adaptiveThreshold(
+        clahe,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY,
+        block_size,
+        5,
+    )
+    return clahe, adaptive
+
+
+def _decode_opencv_single(
+    image: np.ndarray,
     width: int,
     height: int,
     hfov_deg: float,
     qr_size_m: float,
     fx: float | None,
     cx: float | None,
-    detector: cv2.QRCodeDetector | None,
+    qr_det: cv2.QRCodeDetector,
     fy: float | None = None,
     cy: float | None = None,
 ) -> list[QrDetection]:
-    qr_det = detector if detector is not None else cv2.QRCodeDetector()
     detections: list[QrDetection] = []
 
     try:
-        ok, decoded_info, points, _ = qr_det.detectAndDecodeMulti(bgr_image)
+        ok, decoded_info, points, _ = qr_det.detectAndDecodeMulti(image)
     except cv2.error:
         ok, decoded_info, points = False, (), None
 
@@ -294,7 +319,7 @@ def _decode_opencv(
         return detections
 
     try:
-        raw_text, pts, _ = qr_det.detectAndDecode(bgr_image)
+        raw_text, pts, _ = qr_det.detectAndDecode(image)
     except cv2.error:
         raw_text, pts = '', None
 
@@ -305,6 +330,39 @@ def _decode_opencv(
         if det is not None:
             detections.append(det)
     return detections
+
+
+def _decode_opencv(
+    bgr_image: np.ndarray,
+    width: int,
+    height: int,
+    hfov_deg: float,
+    qr_size_m: float,
+    fx: float | None,
+    cx: float | None,
+    detector: cv2.QRCodeDetector | None,
+    fy: float | None = None,
+    cy: float | None = None,
+) -> list[QrDetection]:
+    qr_det = detector if detector is not None else cv2.QRCodeDetector()
+    gray = _to_grayscale(bgr_image)
+
+    detections = _decode_opencv_single(
+        gray, width, height, hfov_deg, qr_size_m, fx, cx, qr_det, fy, cy
+    )
+    if detections:
+        return detections
+
+    clahe, adaptive = preprocess_qr_adaptive(gray)
+    detections = _decode_opencv_single(
+        clahe, width, height, hfov_deg, qr_size_m, fx, cx, qr_det, fy, cy
+    )
+    if detections:
+        return detections
+
+    return _decode_opencv_single(
+        adaptive, width, height, hfov_deg, qr_size_m, fx, cx, qr_det, fy, cy
+    )
 
 
 def _decode_pyzbar(
@@ -322,11 +380,7 @@ def _decode_pyzbar(
     if pyzbar is None:
         return []
 
-    gray = (
-        cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
-        if bgr_image.ndim == 3
-        else bgr_image
-    )
+    gray = _to_grayscale(bgr_image)
     symbols_arg = (
         [pyzbar.ZBarSymbol.QRCODE]
         if hasattr(pyzbar, 'ZBarSymbol')
@@ -338,12 +392,18 @@ def _decode_pyzbar(
         else pyzbar.decode(gray)
     )
     if not decoded:
-        enhanced = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
+        clahe, adaptive = preprocess_qr_adaptive(gray)
         decoded = (
-            pyzbar.decode(enhanced, symbols=symbols_arg)
+            pyzbar.decode(clahe, symbols=symbols_arg)
             if symbols_arg is not None
-            else pyzbar.decode(enhanced)
+            else pyzbar.decode(clahe)
         )
+        if not decoded:
+            decoded = (
+                pyzbar.decode(adaptive, symbols=symbols_arg)
+                if symbols_arg is not None
+                else pyzbar.decode(adaptive)
+            )
 
     detections: list[QrDetection] = []
     for sym in decoded:
