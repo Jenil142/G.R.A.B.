@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  firmware-and-urdf:
+    name: Firmware Host Tests & 92 cm URDF Physics Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile and run ESP32 firmware host unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra \
+            -Ifirmware/grab_esp32/include \
+            firmware/grab_esp32/src/pid.cpp \
+            firmware/grab_esp32/src/SerialCommand.cpp \
+            firmware/grab_esp32/test/test_firmware_host.cpp \
+            -o /tmp/test_firmware_host
+          /tmp/test_firmware_host
+
+      - name: Verify 92 cm URDF rigid-body physics and Isaac Lab config
+        run: |
+          python3 ros2_ws/src/grab_usd_description/scripts/generate_grab_urdf.py --verify
+          python3 -c "from rl.isaac_lab.grab_robot_cfg import GRAB_URDF_PATH; assert GRAB_URDF_PATH.is_file()"
+
+  ros2-build-and-test:
+    name: ROS 2 Build & Unit Tests
+    runs-on: ubuntu-latest
+    container:
+      image: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ROS 2 dependencies
+        run: |
+          apt-get update
+          rosdep update
+          rosdep install --from-paths ros2_ws/src --ignore-src -r -y \
+            --skip-keys="gz-sim8 ros_gz_sim ros_gz_bridge gz_ros2_control"
+
+      - name: Build core packages
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          colcon build --packages-select \
+            grab_interfaces \
+            grab_hardware \
+            grab_usd_description \
+            grab_same_bom_description \
+            grab_manipulation \
+            grab_mission_manager \
+            grab_bringup \
+            grab_navigation \
+            grab_perception
+
+      - name: Run unit tests
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source ros2_ws/install/setup.bash
+          cd ros2_ws
+          colcon test --packages-select grab_hardware grab_bringup --event-handlers console_direct+
+          colcon test-result --test-result-base build --verbose
+          pytest -v \
+            src/grab_mission_manager/test/ \
+            src/grab_manipulation/test/test_manipulation.py \
+            src/grab_same_bom_description/test/test_urdf_same_bom.py \
+            src/grab_bringup/test/test_bringup_config.py
