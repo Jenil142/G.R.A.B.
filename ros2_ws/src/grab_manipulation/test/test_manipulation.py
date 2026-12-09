@@ -385,3 +385,19 @@ def test_wait_for_vacuum_release_polling_and_timeout() -> None:
     srv._using_virtual_vacuum = False
     srv.require_vacuum_attachment = False
     assert srv._wait_for_vacuum_release(timeout_sec=0.1, sleep_fn=fake_sleep, now_fn=lambda: 0.0) is True
+
+
+def test_safe_travel_lift_clamps_to_travel_max_z() -> None:
+    """Verify _safe_travel_lift_m bounds stow height to travel_lift_max_z_m."""
+    srv = object.__new__(ManipulationSkillServer)
+    srv._geom = ManipulatorGeometry()
+    srv.stow_lift_m = 0.0
+    srv.travel_lift_max_z_m = 0.38
+
+    expected = srv._geom.lift_from_tcp_z(0.38)
+    assert srv._safe_travel_lift_m() == pytest.approx(expected, abs=1e-6)
+    assert srv._geom.tcp_z_from_lift(srv._safe_travel_lift_m()) <= 0.38 + 1e-6
+
+    # If stow_lift_m is already lower than travel_lift_max_z_m, keep stow_lift_m
+    srv.stow_lift_m = -0.14
+    assert srv._safe_travel_lift_m() == pytest.approx(-0.14, abs=1e-6)

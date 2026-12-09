@@ -60,6 +60,11 @@ from grab_mission_manager.unknown_mission_sm import (
     UnknownMissionStateMachine,
     UnknownTransitionResult,
 )
+from grab_mission_manager.visual_servo import (
+    compute_qr_alignment_deltas,
+    extract_qr_center_px,
+    VisualServoConfig,
+)
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
 import rclpy
@@ -167,6 +172,18 @@ class UnknownWarehouseCoordinatorNode(Node):
         self.exploration_timeout_sec = float(
             self.declare_parameter('exploration_timeout_sec', 900.0).value
         )
+        self.enable_visual_pick_verify = bool(
+            self.declare_parameter('enable_visual_pick_verify', False).value
+        )
+        self.visual_pick_verify_wait_sec = float(
+            self.declare_parameter('visual_pick_verify_wait_sec', 0.4).value
+        )
+        self.visual_pick_verify_min_dist_m = float(
+            self.declare_parameter('visual_pick_verify_min_dist_m', 0.15).value
+        )
+        self.travel_lift_max_z_m = float(
+            self.declare_parameter('travel_lift_max_z_m', 0.38).value
+        )
         shelf_heights_param = list(
             self.declare_parameter(
                 'sweep_shelf_heights_m', list(DEFAULT_SHELF_HEIGHTS_M)
@@ -181,6 +198,7 @@ class UnknownWarehouseCoordinatorNode(Node):
         self.sweep_mast_angles_rad = tuple(float(a) for a in mast_angles_param)
 
         self._geom = ManipulatorGeometry(rear_slab_height_m=self.rear_slab_height_m)
+        self._visual_servo_cfg = VisualServoConfig()
         self._sm = UnknownMissionStateMachine(
             max_retries=self.max_retries,
             start_in_idle=self.start_in_idle,
@@ -385,9 +403,9 @@ class UnknownWarehouseCoordinatorNode(Node):
                 if ts >= since_mono and bool(cand.get('valid', False))
             ]
 
-    def _get_fresh_qr_xyz(
+    def _get_fresh_qr_candidate(
         self, qr_text: str | None, max_age_sec: float = 1.5
-    ) -> tuple[float, float, float] | None:
+    ) -> dict | None:
         if not qr_text:
             return None
         norm_full = normalize_qr_text(qr_text)
@@ -399,7 +417,14 @@ class UnknownWarehouseCoordinatorNode(Node):
             )
         if entry is None or (now_mono - entry[1]) > max_age_sec:
             return None
-        cand = entry[0]
+        return entry[0]
+
+    def _get_fresh_qr_xyz(
+        self, qr_text: str | None, max_age_sec: float = 1.5
+    ) -> tuple[float, float, float] | None:
+        cand = self._get_fresh_qr_candidate(qr_text, max_age_sec=max_age_sec)
+        if cand is None:
+            return None
         lat = cand.get('lateral_offset_m')
         vert = cand.get('vertical_offset_m')
         dist = cand.get('distance_m')
@@ -410,6 +435,111 @@ class UnknownWarehouseCoordinatorNode(Node):
         except (TypeError, ValueError):
             return None
         return xyz if all(math.isfinite(v) for v in xyz) else None
+
+    def _visual_servo_align_qr(
+        self,
+        target_qr: str,
+        dist_m: float,
+        epoch: int | None = None,
+        max_iters: int = 2,
+    ) -> bool:
+        """Micro-align mast yaw and lift height using live QR pixel coordinates."""
+        active_epoch = self._epoch if epoch is None else epoch
+        for iteration in range(max(1, int(max_iters))):
+            if active_epoch != self._epoch or not rclpy.ok():
+                return False
+            cand = self._get_fresh_qr_candidate(target_qr, max_age_sec=1.5)
+            if cand is None:
+                return True
+            center_px = extract_qr_center_px(cand)
+            if center_px is None:
+                return True
+
+            cand_dist = cand.get('distance_m')
+            try:
+                use_dist = (
+                    float(cand_dist)
+                    if cand_dist is not None and math.isfinite(float(cand_dist)) and float(cand_dist) > 0.0
+                    else float(dist_m)
+                )
+            except (TypeError, ValueError):
+                use_dist = float(dist_m)
+
+            res = compute_qr_alignment_deltas(
+                center_px[0], center_px[1], use_dist, self._visual_servo_cfg
+            )
+            if res.converged:
+                self.get_logger().info(
+                    f'Visual-servo QR alignment converged for {target_qr} '
+                    f'(err_px=({res.err_px_x:+.1f}, {res.err_px_y:+.1f}))'
+                )
+                return True
+
+            cur_mast, cur_lift = self._get_mast_lift()
+            self.get_logger().info(
+                f'Visual-servo QR micro-align iter {iteration + 1}/{max_iters} '
+                f'for {target_qr}: err_px=({res.err_px_x:+.1f}, {res.err_px_y:+.1f}) '
+                f'-> d_mast={res.delta_mast_rad:+.3f}rad, d_lift={res.delta_lift_m:+.4f}m'
+            )
+            moved = self._move_manipulator_sync(
+                cur_mast + res.delta_mast_rad,
+                cur_lift + res.delta_lift_m,
+                0.0,
+                0.6,
+                active_epoch,
+            )
+            if not moved or active_epoch != self._epoch:
+                return False
+            time.sleep(0.2)
+        return True
+
+    def _is_qr_still_on_shelf(
+        self, target_qr: str, since_mono: float
+    ) -> tuple[bool, float | None]:
+        """Return (True, dist_m) if target_qr is freshly detected at shelf distance."""
+        if not target_qr:
+            return False, None
+        norm_full = normalize_qr_text(target_qr)
+        norm_prefix = normalize_qr_text(target_qr.split('|', 1)[0])
+        with self._lock:
+            entry = self._qr_candidates.get(norm_full) or self._qr_candidates.get(
+                norm_prefix
+            )
+        if entry is None:
+            return False, None
+        cand, ts = entry
+        if ts < since_mono or not bool(cand.get('valid', True)):
+            return False, None
+        raw_dist = cand.get('distance_m')
+        if raw_dist is None:
+            return True, None
+        try:
+            dist_val = float(raw_dist)
+        except (TypeError, ValueError):
+            return True, None
+        if not math.isfinite(dist_val):
+            return True, None
+        if dist_val >= self.visual_pick_verify_min_dist_m:
+            return True, dist_val
+        return False, dist_val
+
+    def _ensure_travel_lift_height(self, epoch: int) -> bool:
+        """Lower lift carriage to travel_lift_max_z_m before TRANSPORT to prevent mast sway."""
+        if self.travel_lift_max_z_m <= 0.0:
+            return True
+        max_travel_lift_m = self._geom.lift_from_tcp_z(self.travel_lift_max_z_m)
+        cur_mast, cur_lift = self._get_mast_lift()
+        if cur_lift <= max_travel_lift_m + 0.01:
+            return True
+        self.get_logger().info(
+            f'Lowering lift carriage from {cur_lift:+.3f}m '
+            f'(z={self._geom.tcp_z_from_lift(cur_lift):.3f}m) to travel height '
+            f'{max_travel_lift_m:+.3f}m (z={self.travel_lift_max_z_m:.3f}m) '
+            'before TRANSPORT navigation'
+        )
+        return self._move_manipulator_sync(
+            cur_mast, max_travel_lift_m, 0.0, 1.2, epoch
+        )
 
     def _lookup_map_pose(self) -> tuple[float, float, float] | None:
         try:
@@ -1229,53 +1359,105 @@ class UnknownWarehouseCoordinatorNode(Node):
             if epoch != self._epoch:
                 return
 
-        _, cur_lift = self._get_mast_lift()
-        box_z_base = (
-            self._geom.lift_zero_carriage_z_m
-            + cur_lift
-            + self._geom.camera_z_offset_m
-            - vert_final
-        )
-        target_x_base = 0.135 + min(0.165, dist_final) + 0.060
-        target_y_base = -lat_final
-        self.get_logger().info(
-            f'Calling PickBox for {verified_qr}: base_xyz=({target_x_base:.3f}, '
-            f'{target_y_base:.3f}, {box_z_base:.3f}) from cam_xyz={final_xyz}'
-        )
-
-        def _make_pick_goal() -> PickBox.Goal:
-            g = PickBox.Goal()
-            g.box_id = verified_qr
-            g.target_frame = 'base_footprint'
-            g.has_target_pose = True
-            g.target_box_position = Point(
-                x=float(target_x_base),
-                y=float(target_y_base),
-                z=float(box_z_base),
-            )
-            g.slab_height_m = float(self.rear_slab_height_m)
-            g.box_height_m = float(self.box_height_m)
-            g.timeout_sec = float(self.skill_timeout_sec)
-            return g
-
-        pick_ok, pick_res, pick_err = self._call_action_sync(
-            self.pick_client,
-            _make_pick_goal,
-            'pick_box',
-            timeout_sec=self.skill_timeout_sec + 10.0,
-            epoch=epoch,
-        )
-        if epoch != self._epoch:
-            return
-        if (
-            not pick_ok
-            or pick_res is None
-            or not bool(pick_res.success)
-            or not bool(pick_res.stowed_on_slab)
+        if not self._visual_servo_align_qr(
+            verified_qr, dist_final, epoch=epoch, max_iters=2
         ):
-            reason = pick_err or 'pick_box_result_failed'
-            self._post_worker_result(epoch, lambda: self._fail_step(epoch, reason))
-            return
+            if epoch != self._epoch:
+                return
+        refreshed_xyz = self._get_fresh_qr_xyz(verified_qr, max_age_sec=1.0)
+        if refreshed_xyz is not None:
+            lat_final, vert_final, dist_final = refreshed_xyz
+            final_xyz = refreshed_xyz
+
+        for pick_attempt in range(2):
+            _, cur_lift = self._get_mast_lift()
+            box_z_base = (
+                self._geom.lift_zero_carriage_z_m
+                + cur_lift
+                + self._geom.camera_z_offset_m
+                - vert_final
+            )
+            target_x_base = 0.135 + min(0.165, dist_final) + 0.060
+            target_y_base = -lat_final
+            self.get_logger().info(
+                f'Calling PickBox (attempt {pick_attempt + 1}/2) for {verified_qr}: '
+                f'base_xyz=({target_x_base:.3f}, {target_y_base:.3f}, {box_z_base:.3f}) '
+                f'from cam_xyz={final_xyz}'
+            )
+
+            def _make_pick_goal() -> PickBox.Goal:
+                g = PickBox.Goal()
+                g.box_id = verified_qr
+                g.target_frame = 'base_footprint'
+                g.has_target_pose = True
+                g.target_box_position = Point(
+                    x=float(target_x_base),
+                    y=float(target_y_base),
+                    z=float(box_z_base),
+                )
+                g.slab_height_m = float(self.rear_slab_height_m)
+                g.box_height_m = float(self.box_height_m)
+                g.timeout_sec = float(self.skill_timeout_sec)
+                return g
+
+            pick_ok, pick_res, pick_err = self._call_action_sync(
+                self.pick_client,
+                _make_pick_goal,
+                'pick_box',
+                timeout_sec=self.skill_timeout_sec + 10.0,
+                epoch=epoch,
+            )
+            if epoch != self._epoch:
+                return
+            if (
+                not pick_ok
+                or pick_res is None
+                or not bool(pick_res.success)
+                or not bool(pick_res.stowed_on_slab)
+            ):
+                reason = pick_err or 'pick_box_result_failed'
+                self._post_worker_result(epoch, lambda: self._fail_step(epoch, reason))
+                return
+
+            if not self.enable_visual_pick_verify:
+                break
+
+            verify_since = time.monotonic()
+            time.sleep(max(0.05, self.visual_pick_verify_wait_sec))
+            if epoch != self._epoch:
+                return
+            still_present, seen_dist = self._is_qr_still_on_shelf(
+                verified_qr, verify_since
+            )
+            if not still_present:
+                break
+
+            if pick_attempt == 0:
+                self.get_logger().warning(
+                    f'Visual pick verify: target QR {verified_qr} still detected on shelf '
+                    f'(dist_m={seen_dist}); triggering one clean PickBox retry'
+                )
+                self._visual_servo_align_qr(
+                    verified_qr,
+                    seen_dist if seen_dist is not None else dist_final,
+                    epoch=epoch,
+                    max_iters=2,
+                )
+                if epoch != self._epoch:
+                    return
+                retry_xyz = self._get_fresh_qr_xyz(verified_qr, max_age_sec=1.5)
+                if retry_xyz is not None:
+                    lat_final, vert_final, dist_final = retry_xyz
+                    final_xyz = retry_xyz
+            else:
+                self.get_logger().error(
+                    f'Visual pick verify failed after retry: {verified_qr} still visible '
+                    f'on shelf (dist_m={seen_dist})'
+                )
+                self._post_worker_result(
+                    epoch, lambda: self._fail_step(epoch, 'visual_pick_verify_failed')
+                )
+                return
 
         # 5. Back out cleanly before Nav2 transport
         self._drive_odom_distance(-0.45, -0.10, timeout_sec=15.0, epoch=epoch)
@@ -1292,6 +1474,12 @@ class UnknownWarehouseCoordinatorNode(Node):
                 epoch, lambda: self._fail_step(epoch, 'missing_dest_rack_approach')
             )
             return
+        if not self._ensure_travel_lift_height(epoch):
+            if epoch != self._epoch:
+                return
+            self.get_logger().warning(
+                'Failed lowering lift to travel_lift_max_z_m; continuing TRANSPORT'
+            )
         pose = dest.primary_approach.to_pose2d()
         self.get_logger().info(
             f'Transporting {self._sm.verified_qr} to rack {dest.name} '

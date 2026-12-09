@@ -113,6 +113,9 @@ class ManipulationSkillServer(Node):
             self.declare_parameter('slide_segment_sec', 1.0).value
         )
         self.stow_lift_m = float(self.declare_parameter('stow_lift_m', 0.0).value)
+        self.travel_lift_max_z_m = float(
+            self.declare_parameter('travel_lift_max_z_m', 0.38).value
+        )
         self.dropoff_slide_m = float(
             self.declare_parameter('dropoff_slide_m', 0.155).value
         )
@@ -268,6 +271,13 @@ class ManipulationSkillServer(Node):
     def _on_vacuum_attached(self, msg: Bool) -> None:
         with self._state_lock:
             self._box_attached = bool(msg.data)
+
+    def _safe_travel_lift_m(self) -> float:
+        """Compute clamped lift setpoint bounded by travel_lift_max_z_m to prevent mast sway."""
+        if self.travel_lift_max_z_m > 0.0:
+            max_travel_lift = self._geom.lift_from_tcp_z(self.travel_lift_max_z_m)
+            return self._geom.clamp_lift(min(self.stow_lift_m, max_travel_lift))
+        return self._geom.clamp_lift(self.stow_lift_m)
 
     def _get_joint_snapshot(self) -> tuple[float, float, float, float, float]:
         with self._state_lock:
@@ -651,7 +661,7 @@ class ManipulationSkillServer(Node):
             ):
                 return _fail('Failed retracting from rear slab')
             if not self._drive_mast_lift_with_policy(
-                stow_mast, self.stow_lift_m, 0.0, 1.0, goal_handle, deadline,
+                stow_mast, self._safe_travel_lift_m(), 0.0, 1.0, goal_handle, deadline,
                 lambda: _pub_fb('STOW', 0.98),
             ):
                 return _fail('Failed stowing manipulator after rear-slab drop')

@@ -33,6 +33,9 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_command_parser test/test_command_parser.py)
   ament_add_pytest_test(test_rack_qr_sweep test/test_rack_qr_sweep.py)
   ament_add_pytest_test(test_unknown_mission_sm test/test_unknown_mission_sm.py)
+  ament_add_pytest_test(
+    test_visual_servo_and_batch_router test/test_visual_servo_and_batch_router.py
+  )
 endif()
 
 ament_package()
