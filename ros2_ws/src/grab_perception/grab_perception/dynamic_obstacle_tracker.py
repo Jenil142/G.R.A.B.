@@ -198,36 +198,6 @@ def mask_dynamic_beams(
     return out
 
 
-def predict_track_poses(
-    track: TrackedObject,
-    horizons_sec: Sequence[float] = (0.0, 0.35, 0.70, 1.05, 1.40),
-    pad_m: float = 0.04,
-    uncertainty_growth_mps: float = 0.04,
-    max_prediction_dist_m: float = 1.8,
-    min_predict_speed_mps: float = 0.08,
-) -> list[tuple[float, float, float, float]]:
-    """Project a tracked obstacle along its velocity vector with growing uncertainty."""
-    speed = math.hypot(track.vx, track.vy)
-    pad = float(pad_m)
-    if speed < float(min_predict_speed_mps):
-        rad0 = max(0.05, float(track.radius_m) + pad)
-        return [(0.0, float(track.x), float(track.y), rad0)]
-
-    max_dist = max(0.0, float(max_prediction_dist_m))
-    growth = max(0.0, float(uncertainty_growth_mps))
-    ux = float(track.vx) / speed if speed > 1e-6 else 0.0
-    uy = float(track.vy) / speed if speed > 1e-6 else 0.0
-
-    poses: list[tuple[float, float, float, float]] = []
-    for horizon in sorted(float(h) for h in horizons_sec if float(h) >= 0.0):
-        dist = min(speed * horizon, max_dist)
-        dx = ux * dist
-        dy = uy * dist
-        rad = max(0.05, float(track.radius_m) + pad + growth * horizon)
-        poses.append((horizon, float(track.x + dx), float(track.y + dy), rad))
-    return poses
-
-
 class DynamicObstacleTracker:
     """Nearest-neighbor multi-object tracker classifying moving 2D LiDAR obstacles."""
 
@@ -376,30 +346,22 @@ class DynamicObstacleTracker:
 
     def predict_footprint_points(
         self,
-        horizons_sec: Sequence[float] = (0.0, 0.35, 0.70, 1.05, 1.40),
+        horizons_sec: tuple[float, ...] = (0.0, 0.5),
         ring_step_m: float = 0.06,
         pad_m: float = 0.04,
-        uncertainty_growth_mps: float = 0.04,
-        max_prediction_dist_m: float = 1.8,
-        min_predict_speed_mps: float = 0.08,
     ) -> list[tuple[float, float]]:
         """Stamp center and perimeter points at future horizons for Nav2 costmaps."""
         pts: list[tuple[float, float]] = []
         step = max(1e-3, float(ring_step_m))
         for tr in self.confirmed_dynamic_tracks():
-            poses = predict_track_poses(
-                tr,
-                horizons_sec=horizons_sec,
-                pad_m=pad_m,
-                uncertainty_growth_mps=uncertainty_growth_mps,
-                max_prediction_dist_m=max_prediction_dist_m,
-                min_predict_speed_mps=min_predict_speed_mps,
-            )
-            for _, px, py, rad in poses:
-                n_ring = max(8, int(math.ceil(2.0 * math.pi * rad / step)))
-                angles = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False)
-                cos_a = np.cos(angles)
-                sin_a = np.sin(angles)
+            rad = max(0.05, tr.radius_m + float(pad_m))
+            n_ring = max(8, int(math.ceil(2.0 * math.pi * rad / step)))
+            angles = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False)
+            cos_a = np.cos(angles)
+            sin_a = np.sin(angles)
+            for horizon in horizons_sec:
+                px = tr.x + tr.vx * float(horizon)
+                py = tr.y + tr.vy * float(horizon)
                 pts.append((float(px), float(py)))
                 for ca, sa in zip(cos_a, sin_a):
                     pts.append((float(px + rad * float(ca)), float(py + rad * float(sa))))

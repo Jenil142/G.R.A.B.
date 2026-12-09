@@ -28,9 +28,7 @@ from grab_perception.dynamic_obstacle_tracker import (
     DynamicObstacleTracker,
     flag_occluded_clusters,
     mask_dynamic_beams,
-    predict_track_poses,
     ScanCluster,
-    TrackedObject,
 )
 from grab_perception.dynamic_obstacle_tracker_node import (
     _make_dynamic_markers,
@@ -291,99 +289,3 @@ def test_occluded_background_wall_fragment_never_promotes_to_dynamic() -> None:
     )
     assert len(clusters) == 1
     assert abs(clusters[0].centroid_xy[0] - 2.0) < 0.05
-
-
-def _make_dynamic_track(
-    track_id: int = 1,
-    x: float = 2.0,
-    y: float = 0.5,
-    vx: float = 0.5,
-    vy: float = 0.0,
-    radius_m: float = 0.18,
-) -> TrackedObject:
-    """Create a synthetic confirmed dynamic TrackedObject for prediction tests."""
-    return TrackedObject(
-        track_id=track_id,
-        birth_xy=(x - 0.5, y),
-        x=x,
-        y=y,
-        vx=vx,
-        vy=vy,
-        radius_m=radius_m,
-        hits=6,
-        misses=0,
-        last_stamp_sec=1.0,
-        point_indices=(20, 21, 22),
-        is_dynamic=True,
-        moving_hits=4,
-    )
-
-
-def test_predict_track_poses_swept_corridor_with_growing_uncertainty() -> None:
-    """Verify multi-horizon prediction sweeps 0.0..1.40 s with growing uncertainty radius."""
-    tr = _make_dynamic_track(x=1.0, y=0.2, vx=0.6, vy=0.0, radius_m=0.18)
-    poses = predict_track_poses(tr)
-
-    assert [round(p[0], 2) for p in poses] == [0.0, 0.35, 0.70, 1.05, 1.40]
-    radii = [p[3] for p in poses]
-    assert radii[-1] > radii[0]
-    assert all(b > a for a, b in zip(radii, radii[1:]))
-    assert abs(poses[0][1] - 1.0) < 1e-6
-    assert abs(poses[-1][1] - (1.0 + 0.6 * 1.40)) < 1e-6
-    assert abs(poses[0][3] - (0.18 + 0.04)) < 1e-6
-    assert abs(poses[-1][3] - (0.18 + 0.04 + 0.04 * 1.40)) < 1e-6
-
-
-def test_predict_track_poses_caps_high_speed_spike() -> None:
-    """Verify extreme velocity spikes are capped cleanly at max_prediction_dist_m."""
-    tr = _make_dynamic_track(x=0.5, y=-0.3, vx=4.0, vy=3.0, radius_m=0.16)
-    max_dist = 1.8
-    poses = predict_track_poses(tr, max_prediction_dist_m=max_dist)
-
-    for horizon, px, py, _ in poses:
-        travel = math.hypot(px - tr.x, py - tr.y)
-        assert travel <= max_dist + 1e-6
-        if horizon >= 0.70:
-            assert abs(travel - max_dist) < 1e-6
-            assert abs((px - tr.x) - 0.8 * max_dist) < 1e-6
-            assert abs((py - tr.y) - 0.6 * max_dist) < 1e-6
-
-
-def test_paused_dynamic_track_stamps_only_current_pose() -> None:
-    """Verify paused tracks below min_predict_speed_mps emit only t=0.0 without drift."""
-    tr = _make_dynamic_track(x=2.0, y=0.0, vx=0.03, vy=0.02, radius_m=0.18)
-    poses = predict_track_poses(tr, min_predict_speed_mps=0.08)
-
-    assert len(poses) == 1
-    assert poses[0][0] == 0.0
-    assert abs(poses[0][1] - 2.0) < 1e-6
-    assert abs(poses[0][2] - 0.0) < 1e-6
-    assert abs(poses[0][3] - (0.18 + 0.04)) < 1e-6
-
-    tracker = DynamicObstacleTracker()
-    tracker._tracks[tr.track_id] = tr
-    pts = tracker.predict_footprint_points()
-    rad0 = poses[0][3]
-    for px, py in pts:
-        assert math.hypot(px - tr.x, py - tr.y) <= rad0 + 1e-6
-
-
-def test_dynamic_markers_emit_translucent_prediction_cylinders() -> None:
-    """Verify _make_dynamic_markers emits translucent amber prediction cones for moving tracks."""
-    moving = _make_dynamic_track(track_id=3, x=1.5, y=0.0, vx=0.5, vy=0.0, radius_m=0.18)
-    paused = _make_dynamic_track(track_id=4, x=3.0, y=1.0, vx=0.02, vy=0.0, radius_m=0.18)
-
-    markers = _make_dynamic_markers([moving, paused], 'odom', Time())
-    pred_markers = [m for m in markers.markers if m.ns == 'dynamic_obstacles_pred']
-
-    # Moving track emits 4 future horizons (0.35, 0.70, 1.05, 1.40); paused emits 0.
-    assert len(pred_markers) == 4
-    assert [m.id for m in pred_markers] == [301, 302, 303, 304]
-    assert all(m.type == Marker.CYLINDER for m in pred_markers)
-    # Alpha fades monotonically from 0.45 toward 0.15 and diameters grow with uncertainty.
-    alphas = [m.color.a for m in pred_markers]
-    assert abs(alphas[0] - 0.45) < 1e-6
-    assert abs(alphas[-1] - 0.15) < 1e-6
-    assert all(b < a for a, b in zip(alphas, alphas[1:]))
-    diams = [m.scale.x for m in pred_markers]
-    assert all(b > a for a, b in zip(diams, diams[1:]))

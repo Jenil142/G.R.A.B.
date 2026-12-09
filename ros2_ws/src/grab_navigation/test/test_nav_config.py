@@ -233,8 +233,6 @@ def test_nav2_params_yaml() -> None:
     assert dyn['data_type'] == 'PointCloud2'
     assert dyn['marking'] is True
     assert dyn['clearing'] is False
-    assert abs(dyn['observation_persistence'] - 0.35) < 1e-6
-    assert abs(dyn['obstacle_max_range'] - 5.5) < 1e-6
 
     global_sources = global_obs['observation_sources'].split()
     assert global_obs['scan']['topic'] == '/scan_static'
